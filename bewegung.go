@@ -24,9 +24,10 @@ var (
 const frisch = 2 * time.Minute // ältere Aufnahmen (z. B. nach dem Aufwachen des Laptops) lösen nichts mehr aus
 
 type Bewegung struct {
-	ID   string    `json:"id"`
-	Name string    `json:"name"`
-	Zeit time.Time `json:"zeit"`
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Zeit    time.Time `json:"zeit"`
+	Klingel bool      `json:"klingel"` // Klingelknopf gedrückt, nicht nur Bewegung
 }
 
 type Waechter struct {
@@ -128,12 +129,19 @@ func (w *Waechter) cloud(ctx context.Context, cams []Kamera) error {
 		return fmt.Errorf("Aufnahmeliste nicht lesbar: %v", err)
 	}
 	for _, m := range j.Media {
-		if s := strings.ToLower(m.Source); s == "liveview" || s == "snapshot" {
+		s := strings.ToLower(m.Source)
+		klingel := strings.Contains(s, "button") || strings.Contains(s, "press")
+		if s == "liveview" || s == "snapshot" {
 			continue // selbst ausgelöst, keine Bewegung
 		}
 		for _, k := range cams {
 			if k.Name == m.Name && (m.Network == 0 || m.Network == k.Netz) && (m.DeviceID == 0 || m.DeviceID == k.rawID) {
-				w.pruefe("c"+string(m.ID), "cloud", k, m.Created, time.Duration(m.Laenge*float64(time.Second)))
+				if k.Art == "doorbell" {
+					if _, da := w.gesehen["c"+s+string(m.ID)]; !da {
+						logf("Türklingel: neuer Eintrag, Auslöser %q", m.Source)
+					}
+				}
+				w.pruefe("c"+s+string(m.ID), "cloud", k, m.Created, time.Duration(m.Laenge*float64(time.Second)), klingel)
 				break
 			}
 		}
@@ -194,7 +202,7 @@ func (w *Waechter) lokal(ctx context.Context, m syncModul, cams []Kamera) error 
 		}
 		for _, k := range cams {
 			if k.Netz == m.Netz && nurZeichen(k.Name) == nurZeichen(c.Camera) {
-				w.pruefe(fmt.Sprint("l", k.ID, c.Created.Unix()), quelle, k, c.Created, 0)
+				w.pruefe(fmt.Sprint("l", k.ID, c.Created.Unix()), quelle, k, c.Created, 0, false)
 				break
 			}
 		}
@@ -203,7 +211,7 @@ func (w *Waechter) lokal(ctx context.Context, m syncModul, cams []Kamera) error 
 	return nil
 }
 
-func (w *Waechter) pruefe(key, quelle string, k Kamera, zeit time.Time, laenge time.Duration) {
+func (w *Waechter) pruefe(key, quelle string, k Kamera, zeit time.Time, laenge time.Duration, klingel bool) {
 	if _, da := w.gesehen[key]; da {
 		return
 	}
@@ -216,9 +224,13 @@ func (w *Waechter) pruefe(key, quelle string, k Kamera, zeit time.Time, laenge t
 	l, hatte := w.liveZeit[k.ID]
 	w.mu.Unlock()
 	// Auch das eigene Livebild kann eine Aufnahme erzeugen – sonst löst es sich immer wieder selbst aus.
-	if hatte && zeit.After(l[0].Add(-5*time.Second)) && (l[1].IsZero() || zeit.Before(l[1].Add(10*time.Second))) {
+	if !klingel && hatte && zeit.After(l[0].Add(-5*time.Second)) && (l[1].IsZero() || zeit.Before(l[1].Add(10*time.Second))) {
 		return
 	}
-	logf("Bewegung: Modell %s, Quelle %s, gemeldet %.0f s nach Beginn", k.Typ, quelle, time.Since(zeit).Seconds())
-	w.melden(Bewegung{k.ID, k.Name, zeit})
+	was := "Bewegung"
+	if klingel {
+		was = "Klingeln"
+	}
+	logf("%s: Modell %s, Quelle %s, gemeldet %.0f s nach Beginn", was, k.Typ, quelle, time.Since(zeit).Seconds())
+	w.melden(Bewegung{k.ID, k.Name, zeit, klingel})
 }

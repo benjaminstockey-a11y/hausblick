@@ -73,6 +73,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
 .angaben .warn{color:var(--warn)}
 #tuer .haupt,#tuer .neben{width:100%;min-height:52px;font-size:18px}
 .tasten{display:flex;flex-direction:column;gap:8px}
+.ruf{background:var(--messing);color:#241a06;font-weight:600;border-radius:6px;padding:10px 14px}
 .wahl{display:flex;gap:4px;flex-wrap:wrap}
 .wahl button[aria-pressed=true]{background:var(--kante);color:var(--nebel)}
 

@@ -168,10 +168,13 @@ func startFake() *Fake {
 		j(w, 200, map[string]any{"manifest_id": "1", "clips": append([]any{}, f.Clips...)})
 	}))
 	mux.HandleFunc("POST /test/bewegung", func(w http.ResponseWriter, r *http.Request) { f.clip(1, "Einfahrt", "pir", 0) })
+	mux.HandleFunc("POST /test/klingel", func(w http.ResponseWriter, r *http.Request) { f.clip(4, "Haustür", "button_press", 0) })
+
 	live := auth(func(w http.ResponseWriter, r *http.Request) {
 		j(w, 200, map[string]any{"command_id": 900, "polling_interval": 1, "server": "immis://" + f.immi + "/live/CONN1234567890AB__x?client_id=42", "liveview_token": "LT"})
 	})
 	mux.HandleFunc("POST /api/v6/accounts/77/networks/5/cameras/{id}/liveview", live)
+	mux.HandleFunc("POST /api/v2/accounts/77/networks/5/doorbells/{id}/liveview", live)
 	mux.HandleFunc("POST /api/v2/accounts/77/networks/5/owls/{id}/liveview", auth(func(w http.ResponseWriter, r *http.Request) {
 		j(w, 409, map[string]any{"message": "System is busy, please wait", "code": 307})
 	}))

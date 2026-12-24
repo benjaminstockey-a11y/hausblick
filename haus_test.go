@@ -244,6 +244,14 @@ func TestBewegung(t *testing.T) {
 	if runde() != 1 || got[0].ID != "default-2" {
 		t.Fatalf("eigenes Livebild nicht ausgenommen: %v", got)
 	}
+	// Klingeln zählt auch während des eigenen Livebilds, Bewegung nicht
+	w.live("doorbell-4", time.Now().Add(-20*time.Second), time.Time{})
+	f.clip(4, "Haustür", "pir", 0)
+	f.clip(4, "Haustür", "button_press", 0)
+	if runde() != 1 || got[0].ID != "doorbell-4" || !got[0].Klingel {
+		t.Fatalf("Klingeln nicht erkannt: %v", got)
+	}
+	w.live("doorbell-4", time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
 	// USB-Speicher am Sync-Modul
 	f.mu.Lock()
 	f.Lokal = true

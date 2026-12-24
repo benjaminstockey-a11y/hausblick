@@ -69,7 +69,7 @@ func runApp(relaunch, still bool) {
 	go a.srv.Serve(ln)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go a.waechter.lauf(ctx, func() bool { return loadSettings().Bewegung && a.st.get().Blink != nil })
+	go a.waechter.lauf(ctx, func() bool { return loadSettings().wacht() && a.st.get().Blink != nil })
 	if !relaunch && !still { // nach einem Update lädt sich das offene Fenster selbst neu
 		openWindow(url())
 	}
@@ -98,7 +98,7 @@ func (a *app) watchLifetime() {
 			bleibt := loadSettings()
 			ende := ohne >= 90 || (!a.hadOne && time.Since(a.started) > 5*time.Minute)
 			a.mu.Unlock()
-			if ende && !(bleibt.Hintergrund && bleibt.Bewegung) {
+			if ende && !(bleibt.Hintergrund && bleibt.wacht()) {
 				a.shutdown()
 				return
 			}
@@ -337,6 +337,9 @@ func (a *app) handleAlive(w http.ResponseWriter, r *http.Request) {
 
 // bewegung zeigt eine erkannte Bewegung an: im offenen Fenster, sonst in einem neuen.
 func (a *app) bewegung(b Bewegung) {
+	if e := loadSettings(); (b.Klingel && !e.Klingel) || (!b.Klingel && !e.Bewegung) {
+		return
+	}
 	a.mu.Lock()
 	offen := len(a.hoerer) > 0
 	for h := range a.hoerer {
@@ -350,7 +353,11 @@ func (a *app) bewegung(b Bewegung) {
 		fensterZeigen()
 		return
 	}
-	openWindow(url() + "?" + neturl.Values{"bewegung": {b.ID}, "zeit": {b.Zeit.UTC().Format(time.RFC3339)}}.Encode())
+	q := neturl.Values{"bewegung": {b.ID}, "zeit": {b.Zeit.UTC().Format(time.RFC3339)}}
+	if b.Klingel {
+		q.Set("klingel", "1")
+	}
+	openWindow(url() + "?" + q.Encode())
 }
 
 /* ---------- Kameras ---------- */

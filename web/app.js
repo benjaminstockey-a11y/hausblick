@@ -72,7 +72,8 @@ class Kachel {
     if (!an) this.ton.hidden = this.voll.hidden = true;
   }
   // Bewegung erkannt: Livebild oben zeigen, nach einer Minute von selbst beenden (schont die Batterie).
-  bewegung(zeit) {
+  bewegung(zeit, klingel) {
+    this.klingel = !!klingel;
     this.zeit = new Date(zeit).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
     this.e.classList.add('vorn');
     if (this.startet) return;
@@ -82,12 +83,12 @@ class Kachel {
   frist() {
     clearTimeout(this.schluss);
     this.bleib.hidden = false;
-    this.schluss = setTimeout(() => { this.lauf++; this.aus(); this.pause('Bewegung um ' + this.zeit + ' Uhr. Das Livebild wurde nach einer Minute beendet, um die Batterie zu schonen.'); }, 60000);
+    this.schluss = setTimeout(() => { this.lauf++; this.aus(); this.pause((this.klingel ? 'Es hat um ' + this.zeit + ' Uhr geklingelt' : 'Bewegung um ' + this.zeit + ' Uhr') + '. Das Livebild wurde beendet, um die Batterie zu schonen.'); tuerZurueck(); }, this.klingel ? 120000 : 60000);
   }
   behalten() { clearTimeout(this.schluss); this.vonSelbst = false; this.bleib.hidden = true; }
   markieren() {
     this.marke?.remove();
-    this.e.append(this.marke = el('span.zeichen' + (this.zeit ? '.bewegt' : ''), null, this.zeit ? 'Live, Bewegung um ' + this.zeit : 'Live'));
+    this.e.append(this.marke = el('span.zeichen' + (this.zeit ? '.bewegt' : ''), null, this.zeit ? 'Live, ' + (this.klingel ? 'geklingelt um ' : 'Bewegung um ') + this.zeit : 'Live'));
   }
   pause(text, ohneTon) {
     this.lage(el('p', null, text), el('div', null, el('button.haupt', {onclick: () => this.live(ohneTon)}, 'Weiter ansehen'), el('button.neben', {onclick: () => this.stopp()}, 'Schließen')));
@@ -143,7 +144,7 @@ class Kachel {
     this.marke?.remove(); this.marke = null;
     this.ton.hidden = this.voll.hidden = true;
   }
-  stopp() { this.zeit = null; this.vonSelbst = this.startet = false; this.e.classList.remove('vorn'); this.lauf++; this.aus(); this.lage(); this.modus(false); }
+  stopp() { if (this.zeit) tuerZurueck(); this.zeit = null; this.klingel = false; this.vonSelbst = this.startet = false; this.e.classList.remove('vorn'); this.lauf++; this.aus(); this.lage(); this.modus(false); }
   async knips() {
     this.neu.disabled = true; this.neu.textContent = 'Nimmt auf …';
     try { await ruf('kamera/bild?id=' + encodeURIComponent(this.k.id), {}); this.thumb = null; await ladeKameras(true); }
@@ -194,12 +195,14 @@ $('#alarm').onclick = async () => {
   try { await setzeEinstellung('bewegung', !stand.einstellungen.bewegung); } catch (f) { return leiste(f.message); }
   leiste(!stand.einstellungen.bewegung ? 'Bewegungsalarm ist aus.' : wachend ? 'Bei Bewegung öffnet sich das Livebild der Kamera.' : UNSCHARF);
 };
-async function bewegung(id, zeit) {
+async function bewegung(id, zeit, klingel) {
   if (!kacheln.has(id)) await ladeKameras(true);
   const k = kacheln.get(id);
   if (!k) return;
-  k.bewegung(zeit);
+  if (klingel && dialog.open && ![...dialog.querySelectorAll('input:not([type=checkbox])')].some(i => i.value)) dialog.close();
+  k.bewegung(zeit, klingel);
   kBereich.scrollTo({top: 0});
+  if (k.k.art === 'doorbell') tuerBereit(klingel ? 'Es klingelt. Sieh erst nach, wer da ist.' : 'Bewegung vor der Tür.');
 }
 
 function blinkAbgemeldet(text) {
@@ -280,6 +283,22 @@ function pinFrage() {
   $('#tasten').replaceChildren(form, el('button.still', {onclick: () => { tasten(zuletzt); }}, 'Abbrechen'));
   form.querySelector('input').focus();
 }
+// Jemand steht vor der Tür: PIN-Feld gleich neben dem Livebild anbieten. Entriegelt wird nur mit PIN.
+let tuerRuf = false;
+async function tuerBereit(text) {
+  if (!stand.switchbot) return;
+  for (let i = 0; i < 40 && (!$('#tasten') || zuletzt === 'unbekannt'); i++) await warte(250); // Zustand kommt evtl. noch
+  if (!$('#tasten') || tuerArbeitet || zuletzt === 'offen') return;
+  if (!$('#tasten form')) { const vorher = document.activeElement; pinFrage(); if (vorher?.matches?.('input')) vorher.focus(); }
+  tuerRuf = true;
+  $('#tasten .ruf')?.remove();
+  $('#tasten').prepend(el('p.ruf', {role: 'status'}, text));
+}
+function tuerZurueck() {
+  const feld = $('#tasten input');
+  if (tuerRuf && !tuerArbeitet && feld && !feld.value) tasten(zuletzt);
+  tuerRuf = false;
+}
 async function tuerBefehl(was, pin) {
   const lauf = ++tuerLauf, ziel = was === 'verriegeln' ? 'zu' : 'offen', s = schloss;
   $('#tfehler').textContent = '';
@@ -343,6 +362,7 @@ function einstellungen() {
         zwei('Trennen', 'Wirklich trennen', async () => { await ruf('tuer/trennen', {}); stand.switchbot = false; tuerFormular(); })))),
     el('section', null, el('h3', null, 'Bewegungsalarm'),
       el('label.haken', null, haken('bewegung'), 'Bei Bewegung das Livebild der Kamera öffnen'),
+      el('label.haken', null, haken('klingel'), 'Beim Klingeln Livebild und PIN-Feld zum Entriegeln zeigen'),
       el('label.haken', null, haken('hintergrund'), 'Auch bei geschlossenem Fenster wachen und mit Windows starten'),
       stand.blink && !wachend && el('p.hinweis', null, UNSCHARF), meldB),
     el('section', null, el('h3', null, 'Updates'), el('div.zeile', null, el('span', null, 'Version ' + stand.version),
@@ -393,9 +413,9 @@ async function ladeStand() { stand = await ruf('stand'); }
 $('#einstellungen').onclick = async () => { await ladeStand(); einstellungen(); };
 $('#aktualisieren').onclick = async e => { const b = e.target; b.disabled = true; await Promise.all([ladeKameras(true), ladeTuer()]); b.disabled = false; };
 (async () => {
-  new EventSource('/api/alive?key=' + KEY).addEventListener('bewegung', e => { const b = JSON.parse(e.data); bewegung(b.id, b.zeit); });
+  new EventSource('/api/alive?key=' + KEY).addEventListener('bewegung', e => { const b = JSON.parse(e.data); bewegung(b.id, b.zeit, b.klingel); });
   try { await ladeStand(); } catch (f) { leiste(f.message, el('span')); return; }
-  if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true).then(() => { const q = new URLSearchParams(location.search); if (q.has('bewegung')) { history.replaceState(null, '', '/'); bewegung(q.get('bewegung'), q.get('zeit')); } }); } else blinkFormular();
+  if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true).then(() => { const q = new URLSearchParams(location.search); if (q.has('bewegung')) { history.replaceState(null, '', '/'); bewegung(q.get('bewegung'), q.get('zeit'), q.has('klingel')); } }); } else blinkFormular();
   if (stand.switchbot) { tBereich.replaceChildren(el('h2', null, 'Haustür'), el('p.angaben', null, 'Wird abgefragt …')); ladeTuer(); } else tuerFormular();
   sucheUpdate(true);
   setInterval(() => { if (!document.hidden) ladeKameras(); }, 60000);

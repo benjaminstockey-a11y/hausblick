@@ -136,12 +136,15 @@ func (s *Store) checkPin(pin string) error {
 type Einstellungen struct {
 	AutoUpdate  bool `json:"autoUpdate"`
 	Bewegung    bool `json:"bewegung"`    // Livebild bei Bewegung öffnen
+	Klingel     bool `json:"klingel"`     // Livebild und Entriegeln beim Klingeln zeigen
 	Hintergrund bool `json:"hintergrund"` // ohne Fenster weiterlaufen und mit Windows starten
 }
 
+func (e Einstellungen) wacht() bool { return e.Bewegung || e.Klingel }
+
 func settingsPath() string { return filepath.Join(dataDir(), "einstellungen.json") }
 func loadSettings() Einstellungen {
-	e := Einstellungen{AutoUpdate: true, Bewegung: true}
+	e := Einstellungen{AutoUpdate: true, Bewegung: true, Klingel: true}
 	if b, err := os.ReadFile(settingsPath()); err == nil {
 		_ = json.Unmarshal(b, &e)
 	}
