@@ -1,0 +1,10 @@
+1 ICON "app.ico"
+1 24 "HausBlick.exe.manifest"
+1 VERSIONINFO
+BEGIN
+ BLOCK "StringFileInfo" BEGIN BLOCK "040704B0" BEGIN
+  VALUE "FileDescription", "HausBlick"
+  VALUE "ProductName", "HausBlick"
+ END END
+ BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x0407, 0x04B0 END
+END

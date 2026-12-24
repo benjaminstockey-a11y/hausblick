@@ -1,0 +1,89 @@
+:root{
+  --nacht:#17313e; --wand:#1f3f4e; --kante:#345b6b; --nebel:#e9f0ef; --dunst:#a9c0c6;
+  --messing:#e0ad4c; --messing-tief:#a87a26; --zu:#86cfae; --warn:#ff9f80;
+  --schrift:"Bahnschrift","DIN Alternate","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--nacht);color:var(--nebel);font:400 16px/1.45 var(--schrift);display:flex;flex-direction:column}
+h1,h2,h3,p{margin:0}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:6px;padding:10px 16px;min-height:42px}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid var(--messing);outline-offset:2px}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 24px}
+h1{font-size:23px;font-weight:600;display:flex;align-items:center;gap:11px}
+.werkzeug{display:flex;gap:6px}
+.still{background:transparent;color:var(--dunst)}
+.still:hover:enabled{background:var(--wand);color:var(--nebel)}
+.haupt{background:var(--messing);color:#241a06;font-weight:600}
+.haupt:hover:enabled{background:#edbe66}
+.neben{background:var(--kante)}
+.neben:hover:enabled{background:#41697a}
+#leiste{margin:0 24px 14px;padding:10px 16px;background:var(--messing);color:#241a06;border-radius:6px;display:flex;align-items:center;gap:16px;justify-content:space-between}
+#leiste button{background:#241a06;color:#fff;padding:6px 14px;min-height:34px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+
+/* Kameras: die Bilder sind die Oberfläche */
+#kameras{overflow:auto;padding:4px 24px 24px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));align-content:start;grid-auto-rows:max-content}
+.kamera{position:relative;aspect-ratio:16/9;background:#0f242e;border-radius:4px;overflow:hidden}
+.kamera.live{grid-column:1/-1;max-height:calc(100vh - 110px);width:100%}
+.kamera img,.kamera video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.kamera video{object-fit:contain;background:#0a1a22}
+.kamera .start{position:absolute;inset:0;width:100%;height:100%;border-radius:0;background:transparent;padding:0;display:grid;place-items:center}
+.kamera .start:focus-visible{outline-offset:-4px}
+.start span{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:rgba(15,36,46,.72)}
+.start:hover:enabled span{background:var(--messing);color:#241a06}
+.start svg{width:26px;height:26px;margin-left:4px;fill:currentColor}
+.fuss{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px;background:rgba(15,36,46,.82);pointer-events:none}
+.fuss h2{font-size:18px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fuss small{font-size:14px;color:var(--dunst);white-space:nowrap}
+.fuss small.warn{color:var(--warn)}
+.fuss .knoepfe{margin-left:auto;display:flex;gap:4px;pointer-events:auto}
+.fuss button{padding:5px 11px;min-height:34px;font-size:14px;background:transparent}
+.fuss button:hover:enabled{background:var(--kante)}
+.lage{position:absolute;inset:0 0 54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:16px 28px;background:rgba(15,36,46,.86)}
+.lage p{max-width:44ch}
+.lage div{display:flex;gap:8px}
+.zeichen{position:absolute;top:12px;left:12px;background:#b8432b;color:#fff;border-radius:4px;padding:3px 10px;font-size:14px;font-weight:600}
+.leer{color:var(--dunst)}
+.kein{position:absolute;inset:0 0 54px;display:grid;place-items:end center;padding-bottom:18px;color:var(--dunst);font-size:14px;pointer-events:none}
+
+/* Haustür: der Riegel zeigt den Zustand */
+#tuer{background:var(--wand);padding:24px;overflow:auto;display:flex;flex-direction:column;gap:18px}
+#tuer h2,.karte h2,dialog h2{font-size:21px;font-weight:600}
+.riegel{width:100%;display:block}
+.riegel .bolzen{transition:transform .7s cubic-bezier(.6,0,.2,1)}
+.zu .bolzen{transform:translateX(74px)}
+.falle .bolzen{transform:translateX(30px)}
+.klemmt .bolzen{transform:translateX(45px)}
+.warten .bolzen{animation:suche 1.2s ease-in-out infinite alternate}
+@keyframes suche{from{transform:translateX(18px)}to{transform:translateX(56px)}}
+.zustand{font-size:34px;font-weight:600;line-height:1.1}
+.zu .zustand{color:var(--zu)} .klemmt .zustand,.offen .zustand,.falle .zustand{color:var(--messing)}
+.klemmt .zustand{color:var(--warn)}
+.angaben{color:var(--dunst)}
+.angaben .warn{color:var(--warn)}
+#tuer .haupt,#tuer .neben{width:100%;min-height:52px;font-size:18px}
+.tasten{display:flex;flex-direction:column;gap:8px}
+.wahl{display:flex;gap:4px;flex-wrap:wrap}
+.wahl button[aria-pressed=true]{background:var(--kante);color:var(--nebel)}
+
+form{display:flex;flex-direction:column;gap:14px}
+label{display:flex;flex-direction:column;gap:5px;font-size:15px}
+label.haken{flex-direction:row;align-items:center;gap:10px}
+.haken input{width:20px;height:20px;accent-color:var(--messing)}
+input:not([type=checkbox]){background:#122a35;border:1px solid var(--kante);border-radius:6px;padding:10px 12px;min-height:44px;width:100%}
+input.pin{font-size:26px;letter-spacing:.35em;text-align:center}
+.fehler{color:var(--warn)}
+.hinweis{color:var(--dunst);font-size:15px}
+.karte{grid-column:1/-1;max-width:460px;display:flex;flex-direction:column;gap:16px;padding-top:12px}
+dialog{border:0;border-radius:10px;padding:26px;width:min(540px,92vw);max-height:90vh;overflow:auto;background:var(--wand);color:var(--nebel)}
+dialog::backdrop{background:rgba(10,26,34,.75)}
+dialog>*+*{margin-top:18px}
+dialog h3{font-size:17px;font-weight:600;margin-bottom:6px}
+.zeile{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.reihe{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:860px){main{display:block;overflow:auto}#kameras{grid-template-columns:1fr;overflow:visible}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

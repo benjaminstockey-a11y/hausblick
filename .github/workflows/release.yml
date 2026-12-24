@@ -1,0 +1,53 @@
+# Steht in VERSION eine neue Nummer, wird HausBlick getestet, gebaut und als Release veröffentlicht.
+# Installierte Programme holen sich das Update über version.json.
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  windows-test: # prüft auch die Windows-Verschlüsselung (DPAPI)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - run: go test -tags dev .
+  build:
+    needs: windows-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Version prüfen
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          if gh release view "v$V" >/dev/null 2>&1; then echo "neu=nein" >> "$GITHUB_OUTPUT"; else echo "neu=ja" >> "$GITHUB_OUTPUT"; fi
+      - name: Bauen
+        if: steps.v.outputs.neu == 'ja'
+        run: bash bauen.sh "${{ github.repository_owner }}" "${{ github.event.repository.name }}"
+      - name: Veröffentlichen
+        if: steps.v.outputs.neu == 'ja'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="$(git log -1 --format=%s)"
+          SHA="$(sha256sum HausBlick-Setup.exe | cut -d' ' -f1)"
+          jq -n --arg v "$VERSION" --arg n "$NOTES" --arg s "$SHA" \
+            --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/HausBlick-Setup.exe" \
+            '{version:$v, notes:$n, url:$u, sha256:$s}' > version.json
+          gh release create "v$VERSION" HausBlick-Setup.exe version.json --target "$GITHUB_SHA" --latest --title "HausBlick $VERSION" --notes "$NOTES"

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="sitzung" content="{{KEY}}">
+<title>HausBlick</title>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header>
+  <h1><img src="logo.svg" alt="" width="30" height="30">HausBlick</h1>
+  <div class="werkzeug">
+    <button id="aktualisieren" class="still" type="button">Aktualisieren</button>
+    <button id="einstellungen" class="still" type="button">Einstellungen</button>
+  </div>
+</header>
+<div id="leiste" role="status" hidden></div>
+<main>
+  <section id="kameras" aria-label="Kameras"></section>
+  <aside id="tuer" aria-label="Haustür"></aside>
+</main>
+<dialog id="dialog"></dialog>
+<script src="mpegts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
