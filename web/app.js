@@ -17,6 +17,22 @@ function el(tag, attr, ...kinder) {
   return e;
 }
 
+// Symbole: feste Zeichnungen aus dem Programm, keine fremden Daten.
+const SYMBOLE = {
+  start: '<path d="M7 4l13 8-13 8z"/>',
+  neu: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/>',
+  regler: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
+  glocke: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 21h4"/>',
+  foto: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13.2" r="3.3"/>',
+  ton: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.7a7.5 7.5 0 0 1 0 10.6"/>',
+  stumm: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  voll: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  zu: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+function symbol(name) { const t = document.createElement('template'); t.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + SYMBOLE[name] + '</svg>'; return t.content.firstChild; }
+function beschrifte(b, name, text) { b.replaceChildren(symbol(name)); b.title = text; b.setAttribute('aria-label', text); return b; }
+const symbolKnopf = (name, text, onclick, hidden) => beschrifte(el('button.symbol', {onclick, hidden}), name, text);
+
 async function ruf(weg, daten, methode) {
   let r;
   try {
@@ -33,23 +49,23 @@ let stand = {};
 /* ---------- Kameras ---------- */
 const kacheln = new Map();
 const kBereich = $('#kameras');
-const PFEIL = () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', 'M5 3l15 9-15 9z'); s.append(p); return s; };
 
 class Kachel {
   constructor(k) {
-    this.start = el('button.start', {onclick: () => this.live()}, el('span', null, PFEIL()));
+    this.start = el('button.start', {onclick: () => this.live()}, el('span', null, symbol('start')));
     this.bild = el('img', {alt: '', hidden: true});
     this.kein = el('p.kein', null, 'Noch kein Standbild');
     this.bild.onload = () => { this.bild.hidden = false; this.kein.hidden = true; };
     this.bild.onerror = () => { this.bild.hidden = true; this.kein.hidden = false; };
     this.name = el('h2'); this.info = el('small');
-    this.neu = el('button', {onclick: () => this.knips()}, 'Neues Bild');
-    this.ton = el('button', {hidden: true, onclick: () => { this.behalten(); this.video.muted = !this.video.muted; this.tonText(); }}, 'Ton an');
-    this.voll = el('button', {hidden: true, onclick: () => { this.behalten(); return document.fullscreenElement ? document.exitFullscreen() : this.e.requestFullscreen(); }}, 'Vollbild');
-    this.bleib = el('button', {hidden: true, onclick: () => this.behalten()}, 'Weiter ansehen');
-    this.halt = el('button', {hidden: true, onclick: () => this.stopp()}, 'Beenden');
-    this.e = el('article.kamera', null, this.bild, this.kein, this.start,
-      el('div.fuss', null, this.name, this.info, el('div.knoepfe', null, this.neu, this.bleib, this.ton, this.voll, this.halt)));
+    this.neu = symbolKnopf('foto', 'Neues Standbild aufnehmen', () => this.knips());
+    this.ton = symbolKnopf('stumm', 'Ton einschalten', () => { this.behalten(); this.video.muted = !this.video.muted; this.tonText(); }, true);
+    this.voll = symbolKnopf('voll', 'Vollbild', () => { this.behalten(); return document.fullscreenElement ? document.exitFullscreen() : this.e.requestFullscreen(); }, true);
+    this.bleib = el('button.neben', {hidden: true, onclick: () => this.behalten()}, 'Weiter ansehen');
+    this.halt = el('button.neben', {hidden: true, onclick: () => this.stopp()}, 'Beenden');
+    this.sicht = el('div.sicht', null, this.bild, this.kein, this.start);
+    this.e = el('article.kamera', null, this.sicht,
+      el('div.fuss', null, el('div.titel', null, this.name, this.info), el('div.knoepfe', null, this.neu, this.bleib, this.ton, this.voll, this.halt)));
     this.lauf = 0;
     this.setze(k);
   }
@@ -57,15 +73,15 @@ class Kachel {
     this.k = k;
     this.name.textContent = k.name;
     this.start.setAttribute('aria-label', 'Livebild ' + k.name + ' starten');
-    this.info.textContent = !k.online ? 'Offline' : k.akku === 'low' ? 'Batterie schwach' : '';
+    this.info.textContent = !k.online ? 'Offline' : k.akku === 'low' ? 'Batterie schwach' : bildZeit(k.thumb);
     this.info.className = !k.online || k.akku === 'low' ? 'warn' : '';
     if (k.thumb && k.thumb !== this.thumb) {
       this.thumb = k.thumb;
       this.bild.src = '/api/kamera/standbild?id=' + encodeURIComponent(k.id) + '&key=' + KEY + '&v=' + encodeURIComponent(k.thumb);
     }
   }
-  lage(...inhalt) { this.lageE?.remove(); this.lageE = null; if (inhalt.length) this.e.append(this.lageE = el('div.lage', {role: 'status'}, ...inhalt)); }
-  tonText() { this.ton.textContent = this.video?.muted === false ? 'Ton aus' : 'Ton an'; }
+  lage(...inhalt) { this.lageE?.remove(); this.lageE = null; if (inhalt.length) this.sicht.append(this.lageE = el('div.lage', {role: 'status'}, ...inhalt)); }
+  tonText() { const an = this.video?.muted === false; beschrifte(this.ton, an ? 'ton' : 'stumm', an ? 'Ton ausschalten' : 'Ton einschalten'); }
   modus(an) {
     this.e.classList.toggle('live', an);
     this.start.hidden = an; this.neu.hidden = an; this.halt.hidden = !an;
@@ -88,7 +104,7 @@ class Kachel {
   behalten() { clearTimeout(this.schluss); this.vonSelbst = false; this.bleib.hidden = true; }
   markieren() {
     this.marke?.remove();
-    this.e.append(this.marke = el('span.zeichen' + (this.zeit ? '.bewegt' : ''), null, this.zeit ? 'Live, ' + (this.klingel ? 'geklingelt um ' : 'Bewegung um ') + this.zeit : 'Live'));
+    this.sicht.append(this.marke = el('span.zeichen' + (this.zeit ? '.bewegt' : ''), null, this.zeit ? 'Live, ' + (this.klingel ? 'geklingelt um ' : 'Bewegung um ') + this.zeit : 'Live'));
   }
   pause(text, ohneTon) {
     this.lage(el('p', null, text), el('div', null, el('button.haupt', {onclick: () => this.live(ohneTon)}, 'Weiter ansehen'), el('button.neben', {onclick: () => this.stopp()}, 'Schließen')));
@@ -106,7 +122,7 @@ class Kachel {
     if (lauf !== this.lauf) return; // inzwischen beendet; der Server räumt nach 15 s auf
     this.video = el('video', {playsinline: true});
     this.video.muted = true;
-    this.e.insertBefore(this.video, this.start);
+    this.sicht.insertBefore(this.video, this.start);
     this.player = mpegts.createPlayer(
       {type: 'mpegts', isLive: true, url: location.origin + '/api/live/strom?id=' + id + '&key=' + KEY, ...(ohneTon ? {hasAudio: false} : {})},
       {enableWorker: false, enableStashBuffer: false, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 3, liveBufferLatencyMinRemain: .6});
@@ -146,11 +162,18 @@ class Kachel {
   }
   stopp() { if (this.zeit) tuerZurueck(); this.zeit = null; this.klingel = false; this.vonSelbst = this.startet = false; this.e.classList.remove('vorn'); this.lauf++; this.aus(); this.lage(); this.modus(false); }
   async knips() {
-    this.neu.disabled = true; this.neu.textContent = 'Nimmt auf …';
+    this.neu.disabled = true; this.info.textContent = 'Nimmt neues Bild auf …'; this.info.className = '';
     try { await ruf('kamera/bild?id=' + encodeURIComponent(this.k.id), {}); this.thumb = null; await ladeKameras(true); }
     catch (f) { if (f.abgemeldet) return blinkAbgemeldet(f.message); this.lage(el('p', null, f.message), el('div', null, el('button.neben', {onclick: () => this.lage()}, 'Schließen'))); }
-    finally { this.neu.disabled = false; this.neu.textContent = 'Neues Bild'; }
+    finally { this.neu.disabled = false; this.setze(this.k); }
   }
+}
+// Blink nennt den Aufnahmezeitpunkt des Standbilds in der Bildadresse.
+function bildZeit(thumb) {
+  const m = /[?&]ts=(\d{9,11})\b/.exec(thumb || '');
+  if (!m) return '';
+  const d = new Date(m[1] * 1000), uhr = d.toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
+  return d.toDateString() === new Date().toDateString() ? 'Standbild von ' + uhr : 'Standbild vom ' + d.toLocaleDateString('de-DE', {day: 'numeric', month: 'numeric', year: 'numeric'}) + ', ' + uhr;
 }
 const esLaeuftLive = () => [...kacheln.values()].some(k => k.e.classList.contains('live'));
 
@@ -172,6 +195,8 @@ async function ladeKameras(frisch) {
     else { const n = new Kachel(k); kacheln.set(k.id, n); kBereich.append(n.e); }
   }
   wachend = l.filter(k => k.wacht).length;
+  const weg = l.filter(k => !k.online).length;
+  $('#uebersicht').textContent = (l.length === 1 ? '1 Kamera' : l.length + ' Kameras') + (weg ? ', ' + weg + ' offline' : '');
   alarmKnopf();
 }
 
@@ -183,7 +208,7 @@ function alarmKnopf() {
   b.hidden = !stand.blink;
   b.setAttribute('aria-pressed', String(an));
   b.classList.toggle('unscharf', !wachend);
-  b.textContent = 'Bewegungsalarm ' + (!an ? 'aus' : wachend ? 'an' : 'an, Blink unscharf');
+  b.replaceChildren(symbol('glocke'), 'Bewegungsalarm ' + (!an ? 'aus' : wachend ? 'an' : 'an, Blink unscharf'));
 }
 async function setzeEinstellung(name, wert) {
   const neu = {...stand.einstellungen, [name]: wert};
@@ -206,7 +231,7 @@ async function bewegung(id, zeit, klingel) {
 }
 
 function blinkAbgemeldet(text) {
-  stand.blink = false;
+  stand.blink = false; $('#uebersicht').textContent = '';
   kacheln.forEach(k => k.stopp()); kacheln.clear();
   alarmKnopf();
   blinkFormular(text);
@@ -248,18 +273,20 @@ const tBereich = $('#tuer');
 const TEXT = {zu: 'Verriegelt', offen: 'Entriegelt', falle: 'Nur eingerastet', klemmt: 'Schloss klemmt', bewegt: 'Bewegt sich …', unbekannt: 'Zustand unbekannt'};
 let schloesser = [], schloss = null, tuerLauf = 0, tuerArbeitet = false;
 
-const RIEGEL = `<svg class="riegel" viewBox="0 0 292 150" aria-hidden="true">
-<rect x="0" y="0" width="190" height="150" fill="#2b5364"/><rect x="198" y="0" width="94" height="150" fill="#122a35"/>
-<rect x="198" y="46" width="66" height="58" fill="#0a1a22"/>
-<g class="bolzen"><rect x="58" y="53" width="126" height="44" rx="4" fill="#e0ad4c"/><rect x="58" y="86" width="126" height="11" rx="4" fill="#a87a26"/></g>
-<rect x="24" y="36" width="112" height="78" rx="6" fill="#1b3a48"/><circle cx="80" cy="75" r="23" fill="#e9f0ef"/><rect x="76" y="56" width="8" height="38" rx="4" fill="#1b3a48"/></svg>`;
+const RIEGEL = `<svg class="riegel" viewBox="0 0 292 104" aria-hidden="true">
+<defs><linearGradient id="stahl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dfe5e8"/><stop offset=".5" stop-color="#a9b5bc"/><stop offset="1" stop-color="#7d8a92"/></linearGradient></defs>
+<rect width="292" height="104" fill="#12171b"/><rect width="180" height="104" fill="#2a343c"/><rect x="188" width="104" height="104" fill="#232c33"/>
+<rect x="188" y="33" width="60" height="38" rx="2" fill="#0c1013"/>
+<g class="bolzen"><rect x="44" y="38" width="134" height="28" rx="3" fill="url(#stahl)"/></g>
+<rect x="20" y="16" width="100" height="72" rx="8" fill="#3a4750"/><circle cx="70" cy="52" r="23" fill="#2a343c"/>
+<g class="knauf"><rect x="64" y="32" width="12" height="40" rx="6" fill="url(#stahl)"/></g></svg>`;
 
 function tuerAnsicht() {
   const bild = el('div'); bild.innerHTML = RIEGEL; // feste Zeichnung, keine fremden Daten
   tBereich.replaceChildren(
     el('h2', null, schloss.name),
     schloesser.length < 2 ? '' : el('div.wahl', null, schloesser.map(s => el('button.still', {'aria-pressed': String(s === schloss), onclick: () => { schloss = s; tuerAnsicht(); ladeTuer(); }}, s.name))),
-    bild, el('p.zustand', {id: 'zustand', role: 'status'}, 'Wird abgefragt …'), el('p.angaben', {id: 'angaben'}), el('div.tasten', {id: 'tasten'}), el('p.fehler', {id: 'tfehler', role: 'alert'}));
+    bild, el('p.zustand', {id: 'zustand', role: 'status'}, 'Wird abgefragt …'), el('dl', {id: 'angaben'}), el('div.tasten', {id: 'tasten'}), el('p.fehler', {id: 'tfehler', role: 'alert'}));
   tasten('unbekannt');
 }
 let zuletzt = 'unbekannt';
@@ -267,9 +294,11 @@ function zeigeTuer(s) {
   zuletzt = s.zustand;
   tBereich.className = s.zustand === 'bewegt' ? 'warten' : s.zustand;
   $('#zustand').textContent = TEXT[s.zustand];
+  const zeile = (was, wert, warn) => [el('dt', null, was), el('dd', {class: warn && 'warn'}, wert)];
   $('#angaben').replaceChildren(...[
-    s.tuer && el('span', null, s.tuer === 'offen' ? 'Tür steht offen. ' : 'Tür ist geschlossen. '),
-    s.akku >= 0 && el('span', {class: s.akku <= 20 && 'warn'}, 'Batterie ' + s.akku + ' %')].filter(Boolean));
+    s.tuer ? zeile('Tür', s.tuer === 'offen' ? 'Steht offen' : 'Geschlossen', s.tuer === 'offen') : [],
+    s.akku >= 0 ? zeile('Batterie', s.akku + ' %', s.akku <= 20) : [],
+    s.zustand !== 'unbekannt' ? zeile('Zuletzt abgefragt', new Date().toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'})) : []].flat());
   if (!$('#tasten form')) tasten(s.zustand);
 }
 function tasten(z) {
@@ -354,7 +383,7 @@ function einstellungen() {
   const haken = name => { const h = el('input', {type: 'checkbox'}); h.checked = stand.einstellungen[name]; h.onchange = async () => { h.disabled = true; meldB.textContent = ''; try { await setzeEinstellung(name, h.checked); } catch (f) { h.checked = !h.checked; meldB.textContent = f.message; } h.disabled = false; }; return h; };
   const zwei = (knopf, frage, tun) => { const b = el('button.neben', {onclick: async () => { if (b.textContent !== frage) { b.textContent = frage; return; } dialog.close(); await tun(); }}, knopf); return b; };
   dialog.replaceChildren(
-    el('div.zeile', null, el('h2', null, 'Einstellungen'), el('button.still', {onclick: () => dialog.close()}, 'Schließen')),
+    el('div.kopf', null, el('h2', null, 'Einstellungen'), symbolKnopf('zu', 'Einstellungen schließen', () => dialog.close())),
     el('section', null, el('h3', null, 'Blink'), el('div.zeile', null, el('span', null, stand.blink ? 'Angemeldet als ' + stand.email : 'Nicht angemeldet'),
       stand.blink && zwei('Abmelden', 'Wirklich abmelden', async () => { await ruf('blink/abmelden', {}); blinkAbgemeldet(); }))),
     el('section', null, el('h3', null, 'Haustür'), el('div.zeile', null, el('span', null, stand.switchbot ? 'SwitchBot ist verbunden' : 'Nicht verbunden'),
@@ -368,12 +397,12 @@ function einstellungen() {
     el('section', null, el('h3', null, 'Updates'), el('div.zeile', null, el('span', null, 'Version ' + stand.version),
       el('button.neben', {onclick: async e => { const b = e.target; b.disabled = true; meld.textContent = 'Sucht …'; try { const u = await ruf('update/pruefen'); meld.textContent = u.neu ? '' : 'Du hast die neueste Version.'; if (u.neu) { dialog.close(); updateLeiste(u); } } catch (f) { meld.textContent = f.message; } b.disabled = false; }}, 'Nach Updates suchen')),
       el('label.haken', null, auto, 'Updates beim Start automatisch einspielen'), meld),
-    el('section', null, el('h3', null, 'Hilfe bei Fehlern'), el('p.hinweis', null, 'Das Protokoll enthält keine Passwörter, Schlüssel oder Bilder.'),
-      el('button.neben', {onclick: async e => { const t = await (await fetch('/api/protokoll', {headers: {'X-Key': KEY}})).text(); await navigator.clipboard.writeText(t); e.target.textContent = 'Protokoll kopiert'; }}, 'Protokoll kopieren')));
+    el('section', null, el('h3', null, 'Hilfe bei Fehlern'), el('div.zeile', null, el('p.hinweis', null, 'Das Protokoll enthält keine Passwörter, Schlüssel oder Bilder.'),
+      el('button.neben', {onclick: async e => { const t = await (await fetch('/api/protokoll', {headers: {'X-Key': KEY}})).text(); await navigator.clipboard.writeText(t); e.target.textContent = 'Protokoll kopiert'; }}, 'Protokoll kopieren'))));
   dialog.open || dialog.showModal();
 }
 function pinAendern() {
-  dialog.replaceChildren(el('h2', null, 'PIN ändern'),
+  dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'PIN ändern'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
     formular([{name: 'alt', text: 'Bisherige PIN', art: 'password', zahl: true, max: 8, klasse: 'pin'}, {name: 'neu', text: 'Neue PIN (4 bis 8 Ziffern)', art: 'password', zahl: true, max: 8, klasse: 'pin', auto: 'new-password'}],
       'PIN ändern', async d => { await ruf('tuer/pin', d); dialog.close(); leiste('Die PIN ist geändert.'); }, 'Ändert …'),
     el('p.hinweis', null, 'PIN vergessen? Trenne die Haustür in den Einstellungen und verbinde sie mit Token und Secret neu.'),
@@ -410,13 +439,15 @@ async function sucheUpdate(beimStart) {
 
 /* ---------- Start ---------- */
 async function ladeStand() { stand = await ruf('stand'); }
+beschrifte($('#einstellungen'), 'regler', 'Einstellungen');
+beschrifte($('#aktualisieren'), 'neu', 'Aktualisieren');
 $('#einstellungen').onclick = async () => { await ladeStand(); einstellungen(); };
-$('#aktualisieren').onclick = async e => { const b = e.target; b.disabled = true; await Promise.all([ladeKameras(true), ladeTuer()]); b.disabled = false; };
+$('#aktualisieren').onclick = async e => { const b = e.currentTarget; b.disabled = true; b.classList.add('dreht'); await Promise.all([ladeKameras(true), ladeTuer()]); b.disabled = false; b.classList.remove('dreht'); };
 (async () => {
   new EventSource('/api/alive?key=' + KEY).addEventListener('bewegung', e => { const b = JSON.parse(e.data); bewegung(b.id, b.zeit, b.klingel); });
   try { await ladeStand(); } catch (f) { leiste(f.message, el('span')); return; }
   if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true).then(() => { const q = new URLSearchParams(location.search); if (q.has('bewegung')) { history.replaceState(null, '', '/'); bewegung(q.get('bewegung'), q.get('zeit'), q.has('klingel')); } }); } else blinkFormular();
-  if (stand.switchbot) { tBereich.replaceChildren(el('h2', null, 'Haustür'), el('p.angaben', null, 'Wird abgefragt …')); ladeTuer(); } else tuerFormular();
+  if (stand.switchbot) { tBereich.replaceChildren(el('h2', null, 'Haustür'), el('p.hinweis', null, 'Wird abgefragt …')); ladeTuer(); } else tuerFormular();
   sucheUpdate(true);
   setInterval(() => { if (!document.hidden) ladeKameras(); }, 60000);
   setInterval(() => { if (!document.hidden) ladeTuer(); }, 30000);
