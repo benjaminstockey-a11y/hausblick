@@ -197,3 +197,40 @@ func dpapi(proc *syscall.LazyProc, in []byte) ([]byte, error) {
 }
 func protect(b []byte) ([]byte, error)   { return dpapi(pProtect, b) }
 func unprotect(b []byte) ([]byte, error) { return dpapi(pUnprotect, b) }
+
+const runKey = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+
+// autostart trägt HausBlick für dieses Windows-Konto in den Autostart ein oder aus.
+func autostart(an bool) error {
+	if an {
+		return hidden("reg.exe", "add", runKey, "/v", AppID, "/t", "REG_SZ", "/d", `"`+installedExe()+`" --hintergrund`, "/f").Run()
+	}
+	if hidden("reg.exe", "query", runKey, "/v", AppID).Run() != nil {
+		return nil // war nicht eingetragen
+	}
+	return hidden("reg.exe", "delete", runKey, "/v", AppID, "/f").Run()
+}
+
+var (
+	pFindWindow   = user32.NewProc("FindWindowW")
+	pIsIconic     = user32.NewProc("IsIconic")
+	pShowWindow   = user32.NewProc("ShowWindow")
+	pSetWindowPos = user32.NewProc("SetWindowPos")
+)
+
+// fensterZeigen holt das HausBlick-Fenster nach vorn, ohne ihm die Tastatur zu geben –
+// wer gerade woanders tippt, tippt dort weiter.
+func fensterZeigen() {
+	klasse, _ := syscall.UTF16PtrFromString("Chrome_WidgetWin_1")
+	titel, _ := syscall.UTF16PtrFromString(DisplayName)
+	h, _, _ := pFindWindow.Call(uintptr(unsafe.Pointer(klasse)), uintptr(unsafe.Pointer(titel)))
+	if h == 0 {
+		return
+	}
+	if r, _, _ := pIsIconic.Call(h); r != 0 {
+		pShowWindow.Call(h, 4) // SW_SHOWNOACTIVATE
+	}
+	const flags = 0x1 | 0x2 | 0x10                        // Größe, Position und Eingabefokus unverändert
+	pSetWindowPos.Call(h, ^uintptr(0), 0, 0, 0, 0, flags) // HWND_TOPMOST
+	pSetWindowPos.Call(h, ^uintptr(1), 0, 0, 0, 0, flags) // HWND_NOTOPMOST
+}

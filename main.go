@@ -47,5 +47,5 @@ func main() {
 		runSetup(self)
 		return
 	}
-	runApp(has("--relaunch"))
+	runApp(has("--relaunch"), has("--hintergrund"))
 }

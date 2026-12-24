@@ -215,3 +215,48 @@ func TestUpdatePruefung(t *testing.T) {
 		t.Fatal("Versionsvergleich")
 	}
 }
+
+func TestBewegung(t *testing.T) {
+	f, p := start(t)
+	p.anmelden()
+	var got []Bewegung
+	w := newWaechter(p.a.blink, func(b Bewegung) { got = append(got, b) })
+	runde := func() int { got = nil; w.lokalNach = time.Time{}; w.runde(t.Context()); return len(got) }
+	f.clip(1, "Einfahrt", "pir", 0)
+	if runde() != 0 {
+		t.Fatal("alte Aufnahme beim ersten Abruf gemeldet")
+	}
+	f.clip(1, "Einfahrt", "pir", 0)
+	if runde() != 1 || got[0].ID != "default-1" {
+		t.Fatalf("Bewegung nicht erkannt: %v", got)
+	}
+	if runde() != 0 {
+		t.Fatal("doppelt gemeldet")
+	}
+	f.clip(1, "Einfahrt", "liveview", 0)
+	f.clip(1, "Einfahrt", "pir", 8*time.Minute)
+	if runde() != 0 {
+		t.Fatal("Livebild oder veraltete Aufnahme gemeldet")
+	}
+	w.live("default-1", time.Now().Add(-20*time.Second), time.Now())
+	f.clip(1, "Einfahrt", "", 10*time.Second)
+	f.clip(2, "Garten", "pir", 0)
+	if runde() != 1 || got[0].ID != "default-2" {
+		t.Fatalf("eigenes Livebild nicht ausgenommen: %v", got)
+	}
+	// USB-Speicher am Sync-Modul
+	f.mu.Lock()
+	f.Lokal = true
+	f.mu.Unlock()
+	p.a.blink.camsAt = time.Time{}
+	runde()
+	f.mu.Lock()
+	f.Clips = []any{map[string]any{"id": "7", "camera_name": "Haustür", "created_at": time.Now().UTC().Format(time.RFC3339), "size": "9"}}
+	f.mu.Unlock()
+	if runde() != 1 || got[0].ID != "doorbell-4" {
+		t.Fatalf("USB-Aufnahme nicht erkannt: %v", got)
+	}
+	if e := loadSettings(); !e.Bewegung || e.Hintergrund {
+		t.Fatal("Grundeinstellung")
+	}
+}

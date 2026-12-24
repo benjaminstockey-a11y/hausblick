@@ -26,6 +26,8 @@ func detached(string, ...string) error   { return errors.New("nur unter Windows"
 func replaceFile(a, b string) error      { return os.Rename(a, b) }
 func protect(b []byte) ([]byte, error)   { return b, nil }
 func unprotect(b []byte) ([]byte, error) { return b, nil }
+func fensterZeigen()                     {}
+func autostart(bool) error               { return nil }
 func dataDir() string {
 	d := os.Getenv("HAUSBLICK_DATEN")
 	if d == "" {

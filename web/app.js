@@ -44,11 +44,12 @@ class Kachel {
     this.bild.onerror = () => { this.bild.hidden = true; this.kein.hidden = false; };
     this.name = el('h2'); this.info = el('small');
     this.neu = el('button', {onclick: () => this.knips()}, 'Neues Bild');
-    this.ton = el('button', {hidden: true, onclick: () => { this.video.muted = !this.video.muted; this.tonText(); }}, 'Ton an');
-    this.voll = el('button', {hidden: true, onclick: () => document.fullscreenElement ? document.exitFullscreen() : this.e.requestFullscreen()}, 'Vollbild');
+    this.ton = el('button', {hidden: true, onclick: () => { this.behalten(); this.video.muted = !this.video.muted; this.tonText(); }}, 'Ton an');
+    this.voll = el('button', {hidden: true, onclick: () => { this.behalten(); return document.fullscreenElement ? document.exitFullscreen() : this.e.requestFullscreen(); }}, 'Vollbild');
+    this.bleib = el('button', {hidden: true, onclick: () => this.behalten()}, 'Weiter ansehen');
     this.halt = el('button', {hidden: true, onclick: () => this.stopp()}, 'Beenden');
     this.e = el('article.kamera', null, this.bild, this.kein, this.start,
-      el('div.fuss', null, this.name, this.info, el('div.knoepfe', null, this.neu, this.ton, this.voll, this.halt)));
+      el('div.fuss', null, this.name, this.info, el('div.knoepfe', null, this.neu, this.bleib, this.ton, this.voll, this.halt)));
     this.lauf = 0;
     this.setze(k);
   }
@@ -70,14 +71,37 @@ class Kachel {
     this.start.hidden = an; this.neu.hidden = an; this.halt.hidden = !an;
     if (!an) this.ton.hidden = this.voll.hidden = true;
   }
-  async live(ohneTon) {
+  // Bewegung erkannt: Livebild oben zeigen, nach einer Minute von selbst beenden (schont die Batterie).
+  bewegung(zeit) {
+    this.zeit = new Date(zeit).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
+    this.e.classList.add('vorn');
+    if (this.startet) return;
+    if (this.player) { this.markieren(); if (this.vonSelbst) this.frist(); return; }
+    this.live(false, true);
+  }
+  frist() {
+    clearTimeout(this.schluss);
+    this.bleib.hidden = false;
+    this.schluss = setTimeout(() => { this.lauf++; this.aus(); this.pause('Bewegung um ' + this.zeit + ' Uhr. Das Livebild wurde nach einer Minute beendet, um die Batterie zu schonen.'); }, 60000);
+  }
+  behalten() { clearTimeout(this.schluss); this.vonSelbst = false; this.bleib.hidden = true; }
+  markieren() {
+    this.marke?.remove();
+    this.e.append(this.marke = el('span.zeichen' + (this.zeit ? '.bewegt' : ''), null, this.zeit ? 'Live, Bewegung um ' + this.zeit : 'Live'));
+  }
+  pause(text, ohneTon) {
+    this.lage(el('p', null, text), el('div', null, el('button.haupt', {onclick: () => this.live(ohneTon)}, 'Weiter ansehen'), el('button.neben', {onclick: () => this.stopp()}, 'Schließen')));
+  }
+  async live(ohneTon, vonSelbst) {
+    this.vonSelbst = !!vonSelbst; this.startet = true;
     const lauf = ++this.lauf;
     this.modus(true);
     this.e.scrollIntoView({block: 'nearest'});
     this.lage(el('p', null, 'Kamera wird geweckt …'));
     let id;
     try { id = (await ruf('live/start?id=' + encodeURIComponent(this.k.id), {})).id; }
-    catch (f) { if (lauf === this.lauf) { this.fehler(f); } return; }
+    catch (f) { if (lauf === this.lauf) { this.startet = false; this.fehler(f); } return; }
+    if (lauf === this.lauf) this.startet = false;
     if (lauf !== this.lauf) return; // inzwischen beendet; der Server räumt nach 15 s auf
     this.video = el('video', {playsinline: true});
     this.video.muted = true;
@@ -90,16 +114,15 @@ class Kachel {
       if (lauf !== this.lauf) return;
       this.aus();
       if (!lief) return this.fehler(new Error('Von der Kamera kam kein Bild. Versuch es noch einmal.'));
-      this.lage(el('p', null, 'Die Übertragung ist beendet. Blink begrenzt Livebilder auf etwa 5 Minuten.'),
-        el('div', null, el('button.haupt', {onclick: () => this.live(ohneTon)}, 'Weiter ansehen'), el('button.neben', {onclick: () => this.stopp()}, 'Schließen')));
+      this.pause('Die Übertragung ist beendet. Blink begrenzt Livebilder auf etwa 5 Minuten.', ohneTon);
     };
-    this.video.onplaying = () => { if (lauf !== this.lauf) return; lief = true; this.lage(); this.voll.hidden = false; this.ton.hidden = !!ohneTon; this.tonText(); if (!this.marke) this.e.append(this.marke = el('span.zeichen', null, 'Live')); };
+    this.video.onplaying = () => { if (lauf !== this.lauf) return; lief = true; this.lage(); this.voll.hidden = false; this.ton.hidden = !!ohneTon; this.tonText(); if (!this.marke) { this.markieren(); if (this.vonSelbst) this.frist(); } };
     this.player.on(mpegts.Events.LOADING_COMPLETE, ende);
     this.player.on(mpegts.Events.ERROR, (art, was) => {
       if (lauf !== this.lauf) return;
       console.warn('Livebild', art, was);
       // Kann der Browser den Ton nicht abspielen, einmal nur mit Bild versuchen.
-      if (!lief && !ohneTon && art === mpegts.ErrorTypes.MEDIA_ERROR) { this.aus(); this.live(true); return; }
+      if (!lief && !ohneTon && art === mpegts.ErrorTypes.MEDIA_ERROR) { this.aus(); this.live(true, this.vonSelbst); return; }
       ende();
     });
     this.player.attachMediaElement(this.video);
@@ -112,7 +135,7 @@ class Kachel {
     this.lage(el('p', null, f.message), el('div', null, el('button.haupt', {onclick: () => this.live()}, 'Noch einmal'), el('button.neben', {onclick: () => this.stopp()}, 'Schließen')));
   }
   aus() {
-    clearTimeout(this.wache);
+    clearTimeout(this.wache); clearTimeout(this.schluss); this.bleib.hidden = true;
     if (document.fullscreenElement === this.e) document.exitFullscreen();
     try { this.player?.destroy(); } catch {}
     this.player = null;
@@ -120,7 +143,7 @@ class Kachel {
     this.marke?.remove(); this.marke = null;
     this.ton.hidden = this.voll.hidden = true;
   }
-  stopp() { this.lauf++; this.aus(); this.lage(); this.modus(false); }
+  stopp() { this.zeit = null; this.vonSelbst = this.startet = false; this.e.classList.remove('vorn'); this.lauf++; this.aus(); this.lage(); this.modus(false); }
   async knips() {
     this.neu.disabled = true; this.neu.textContent = 'Nimmt auf …';
     try { await ruf('kamera/bild?id=' + encodeURIComponent(this.k.id), {}); this.thumb = null; await ladeKameras(true); }
@@ -147,11 +170,42 @@ async function ladeKameras(frisch) {
     if (kacheln.has(k.id)) kacheln.get(k.id).setze(k);
     else { const n = new Kachel(k); kacheln.set(k.id, n); kBereich.append(n.e); }
   }
+  wachend = l.filter(k => k.wacht).length;
+  alarmKnopf();
+}
+
+/* ---------- Bewegungsalarm ---------- */
+let wachend = 0;
+const UNSCHARF = 'Blink meldet gerade keine Bewegungen: Schalte in der Blink-App das System scharf und die Bewegungserkennung der Kameras ein.';
+function alarmKnopf() {
+  const b = $('#alarm'), an = stand.einstellungen.bewegung;
+  b.hidden = !stand.blink;
+  b.setAttribute('aria-pressed', String(an));
+  b.classList.toggle('unscharf', !wachend);
+  b.textContent = 'Bewegungsalarm ' + (!an ? 'aus' : wachend ? 'an' : 'an, Blink unscharf');
+}
+async function setzeEinstellung(name, wert) {
+  const neu = {...stand.einstellungen, [name]: wert};
+  await ruf('einstellungen', neu);
+  stand.einstellungen = neu;
+  alarmKnopf();
+}
+$('#alarm').onclick = async () => {
+  try { await setzeEinstellung('bewegung', !stand.einstellungen.bewegung); } catch (f) { return leiste(f.message); }
+  leiste(!stand.einstellungen.bewegung ? 'Bewegungsalarm ist aus.' : wachend ? 'Bei Bewegung öffnet sich das Livebild der Kamera.' : UNSCHARF);
+};
+async function bewegung(id, zeit) {
+  if (!kacheln.has(id)) await ladeKameras(true);
+  const k = kacheln.get(id);
+  if (!k) return;
+  k.bewegung(zeit);
+  kBereich.scrollTo({top: 0});
 }
 
 function blinkAbgemeldet(text) {
   stand.blink = false;
   kacheln.forEach(k => k.stopp()); kacheln.clear();
+  alarmKnopf();
   blinkFormular(text);
 }
 
@@ -276,8 +330,9 @@ function tuerFormular() {
 const dialog = $('#dialog');
 function einstellungen() {
   const auto = el('input', {type: 'checkbox'}); auto.checked = stand.einstellungen.autoUpdate;
-  const meld = el('p.hinweis', {role: 'status'});
-  auto.onchange = async () => { try { stand.einstellungen.autoUpdate = auto.checked; await ruf('einstellungen', stand.einstellungen); } catch (f) { meld.textContent = f.message; } };
+  const meld = el('p.hinweis', {role: 'status'}), meldB = el('p.fehler', {role: 'alert'});
+  auto.onchange = async () => { try { await setzeEinstellung('autoUpdate', auto.checked); } catch (f) { auto.checked = !auto.checked; meld.textContent = f.message; } };
+  const haken = name => { const h = el('input', {type: 'checkbox'}); h.checked = stand.einstellungen[name]; h.onchange = async () => { h.disabled = true; meldB.textContent = ''; try { await setzeEinstellung(name, h.checked); } catch (f) { h.checked = !h.checked; meldB.textContent = f.message; } h.disabled = false; }; return h; };
   const zwei = (knopf, frage, tun) => { const b = el('button.neben', {onclick: async () => { if (b.textContent !== frage) { b.textContent = frage; return; } dialog.close(); await tun(); }}, knopf); return b; };
   dialog.replaceChildren(
     el('div.zeile', null, el('h2', null, 'Einstellungen'), el('button.still', {onclick: () => dialog.close()}, 'Schließen')),
@@ -286,6 +341,10 @@ function einstellungen() {
     el('section', null, el('h3', null, 'Haustür'), el('div.zeile', null, el('span', null, stand.switchbot ? 'SwitchBot ist verbunden' : 'Nicht verbunden'),
       stand.switchbot && el('div.reihe', null, el('button.neben', {onclick: pinAendern}, 'PIN ändern'),
         zwei('Trennen', 'Wirklich trennen', async () => { await ruf('tuer/trennen', {}); stand.switchbot = false; tuerFormular(); })))),
+    el('section', null, el('h3', null, 'Bewegungsalarm'),
+      el('label.haken', null, haken('bewegung'), 'Bei Bewegung das Livebild der Kamera öffnen'),
+      el('label.haken', null, haken('hintergrund'), 'Auch bei geschlossenem Fenster wachen und mit Windows starten'),
+      stand.blink && !wachend && el('p.hinweis', null, UNSCHARF), meldB),
     el('section', null, el('h3', null, 'Updates'), el('div.zeile', null, el('span', null, 'Version ' + stand.version),
       el('button.neben', {onclick: async e => { const b = e.target; b.disabled = true; meld.textContent = 'Sucht …'; try { const u = await ruf('update/pruefen'); meld.textContent = u.neu ? '' : 'Du hast die neueste Version.'; if (u.neu) { dialog.close(); updateLeiste(u); } } catch (f) { meld.textContent = f.message; } b.disabled = false; }}, 'Nach Updates suchen')),
       el('label.haken', null, auto, 'Updates beim Start automatisch einspielen'), meld),
@@ -334,9 +393,9 @@ async function ladeStand() { stand = await ruf('stand'); }
 $('#einstellungen').onclick = async () => { await ladeStand(); einstellungen(); };
 $('#aktualisieren').onclick = async e => { const b = e.target; b.disabled = true; await Promise.all([ladeKameras(true), ladeTuer()]); b.disabled = false; };
 (async () => {
-  new EventSource('/api/alive?key=' + KEY);
+  new EventSource('/api/alive?key=' + KEY).addEventListener('bewegung', e => { const b = JSON.parse(e.data); bewegung(b.id, b.zeit); });
   try { await ladeStand(); } catch (f) { leiste(f.message, el('span')); return; }
-  if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true); } else blinkFormular();
+  if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true).then(() => { const q = new URLSearchParams(location.search); if (q.has('bewegung')) { history.replaceState(null, '', '/'); bewegung(q.get('bewegung'), q.get('zeit')); } }); } else blinkFormular();
   if (stand.switchbot) { tBereich.replaceChildren(el('h2', null, 'Haustür'), el('p.angaben', null, 'Wird abgefragt …')); ladeTuer(); } else tuerFormular();
   sucheUpdate(true);
   setInterval(() => { if (!document.hidden) ladeKameras(); }, 60000);

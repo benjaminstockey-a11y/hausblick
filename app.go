@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 	"sync"
@@ -18,36 +19,42 @@ import (
 var webFS embed.FS
 
 type app struct {
-	srv     *http.Server
-	st      *Store
-	blink   *Blink
-	sb      *SwitchBot
-	key     string // Schlüssel dieser Sitzung, steckt nur in der eigenen Oberfläche
-	mu      sync.Mutex
-	clients int
-	hadOne  bool
-	lives   map[string]*Live
-	tuer    []Schloss
-	started time.Time
-	quit    chan struct{}
-	once    sync.Once
+	srv      *http.Server
+	st       *Store
+	blink    *Blink
+	sb       *SwitchBot
+	key      string // Schlüssel dieser Sitzung, steckt nur in der eigenen Oberfläche
+	mu       sync.Mutex
+	clients  int
+	hadOne   bool
+	lives    map[string]*Live
+	tuer     []Schloss
+	started  time.Time
+	quit     chan struct{}
+	waechter *Waechter
+	hoerer   map[chan Bewegung]bool
+	once     sync.Once
 }
 
 func url() string { return fmt.Sprintf("http://127.0.0.1:%d/", Port) }
 
 func newApp() *app {
 	st := loadStore()
-	return &app{st: st, blink: newBlink(st), sb: &SwitchBot{&http.Client{Timeout: 20 * time.Second}}, key: uuid4(),
-		lives: map[string]*Live{}, started: time.Now(), quit: make(chan struct{})}
+	a := &app{st: st, blink: newBlink(st), sb: &SwitchBot{&http.Client{Timeout: 20 * time.Second}}, key: uuid4(),
+		lives: map[string]*Live{}, started: time.Now(), quit: make(chan struct{}), hoerer: map[chan Bewegung]bool{}}
+	a.waechter = newWaechter(a.blink, a.bewegung)
+	return a
 }
 
-func runApp(relaunch bool) {
+func runApp(relaunch, still bool) {
 	cleanupOld()
 	devStart()
 	ln, mine := listenOwn(relaunch)
 	if ln == nil {
 		if mine {
-			openWindow(url())
+			if !still {
+				openWindow(url())
+			}
 			return
 		}
 		fail("Das Programm konnte nicht gestartet werden (kein freier Anschluss).")
@@ -60,7 +67,10 @@ func runApp(relaunch bool) {
 	a := newApp()
 	a.srv = &http.Server{Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go a.srv.Serve(ln)
-	if !relaunch { // nach einem Update lädt sich das offene Fenster selbst neu
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go a.waechter.lauf(ctx, func() bool { return loadSettings().Bewegung && a.st.get().Blink != nil })
+	if !relaunch && !still { // nach einem Update lädt sich das offene Fenster selbst neu
 		openWindow(url())
 	}
 	a.watchLifetime()
@@ -85,9 +95,10 @@ func (a *app) watchLifetime() {
 			} else {
 				ohne = 0
 			}
+			bleibt := loadSettings()
 			ende := ohne >= 90 || (!a.hadOne && time.Since(a.started) > 5*time.Minute)
 			a.mu.Unlock()
-			if ende {
+			if ende && !(bleibt.Hintergrund && bleibt.Bewegung) {
 				a.shutdown()
 				return
 			}
@@ -147,7 +158,18 @@ func (a *app) routes() http.Handler {
 		if err := lese(r, &e); err != nil {
 			return nil, err
 		}
-		return nil, saveSettings(e)
+		alt := loadSettings()
+		if err := saveSettings(e); err != nil {
+			return nil, errors.New("Die Einstellung konnte nicht gespeichert werden.")
+		}
+		if alt.Hintergrund != e.Hintergrund {
+			if err := autostart(e.Hintergrund); err != nil {
+				logf("Autostart ändern: %v", err)
+				_ = saveSettings(alt)
+				return nil, errors.New("Der Start mit Windows konnte nicht geändert werden.")
+			}
+		}
+		return nil, nil
 	}))
 
 	// Blink
@@ -284,26 +306,51 @@ func writeJSON(w http.ResponseWriter, v any) {
 func (a *app) handleAlive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
+	neu := make(chan Bewegung, 8)
 	a.mu.Lock()
 	a.clients++
 	a.hadOne = true
+	a.hoerer[neu] = true
 	a.mu.Unlock()
-	defer func() { a.mu.Lock(); a.clients--; a.mu.Unlock() }()
+	defer func() { a.mu.Lock(); a.clients--; delete(a.hoerer, neu); a.mu.Unlock() }()
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
+	text := ": da\n\n"
 	for {
-		if _, err := fmt.Fprint(w, ": da\n\n"); err != nil {
+		if _, err := fmt.Fprint(w, text); err != nil {
 			return
 		}
+		text = ": da\n\n"
 		w.(http.Flusher).Flush()
 		select {
 		case <-r.Context().Done():
 			return
 		case <-a.quit:
 			return
+		case b := <-neu:
+			j, _ := json.Marshal(b)
+			text = "event: bewegung\ndata: " + string(j) + "\n\n"
 		case <-t.C:
 		}
 	}
+}
+
+// bewegung zeigt eine erkannte Bewegung an: im offenen Fenster, sonst in einem neuen.
+func (a *app) bewegung(b Bewegung) {
+	a.mu.Lock()
+	offen := len(a.hoerer) > 0
+	for h := range a.hoerer {
+		select {
+		case h <- b:
+		default:
+		}
+	}
+	a.mu.Unlock()
+	if offen {
+		fensterZeigen()
+		return
+	}
+	openWindow(url() + "?" + neturl.Values{"bewegung": {b.ID}, "zeit": {b.Zeit.UTC().Format(time.RFC3339)}}.Encode())
 }
 
 /* ---------- Kameras ---------- */
@@ -344,6 +391,7 @@ func (a *app) liveStart(r *http.Request) (any, error) {
 	a.mu.Lock()
 	a.lives[l.ID] = l
 	a.mu.Unlock()
+	a.waechter.live(k.ID, l.started, time.Time{})
 	time.AfterFunc(15*time.Second, func() { // nie abgeholt → wieder schließen
 		a.mu.Lock()
 		c := l.claimed
@@ -357,6 +405,7 @@ func (a *app) liveStart(r *http.Request) (any, error) {
 
 func (a *app) liveEnde(l *Live) {
 	l.close()
+	a.waechter.live(l.k.ID, l.started, time.Now())
 	a.mu.Lock()
 	delete(a.lives, l.ID)
 	a.mu.Unlock()

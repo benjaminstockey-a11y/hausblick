@@ -17,6 +17,10 @@ h1{font-size:23px;font-weight:600;display:flex;align-items:center;gap:11px}
 .werkzeug{display:flex;gap:6px}
 .still{background:transparent;color:var(--dunst)}
 .still:hover:enabled{background:var(--wand);color:var(--nebel)}
+#alarm::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;border:2px solid var(--dunst);margin-right:9px}
+#alarm[aria-pressed=true]{color:var(--nebel)}
+#alarm[aria-pressed=true]::before{background:var(--zu);border-color:var(--zu)}
+#alarm.unscharf[aria-pressed=true]::before{background:var(--messing);border-color:var(--messing)}
 .haupt{background:var(--messing);color:#241a06;font-weight:600}
 .haupt:hover:enabled{background:#edbe66}
 .neben{background:var(--kante)}
@@ -47,6 +51,8 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
 .lage p{max-width:44ch}
 .lage div{display:flex;gap:8px}
 .zeichen{position:absolute;top:12px;left:12px;background:#b8432b;color:#fff;border-radius:4px;padding:3px 10px;font-size:14px;font-weight:600}
+.zeichen.bewegt{background:var(--messing);color:#241a06}
+.kamera.vorn{order:-1}
 .leer{color:var(--dunst)}
 .kein{position:absolute;inset:0 0 54px;display:grid;place-items:end center;padding-bottom:18px;color:var(--dunst);font-size:14px;pointer-events:none}
 

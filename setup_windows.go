@@ -118,6 +118,7 @@ func uninstall() {
 	quitRunning()
 	removeShortcuts()
 	unregisterUninstall()
+	_ = autostart(false)
 
 	paths := []string{installDir(), filepath.Join(os.Getenv("LOCALAPPDATA"), AppName)}
 	if ask("Sollen auch die gespeicherten Anmeldungen (Blink, SwitchBot) und die PIN gelöscht werden?\n\nWähle „Nein“, wenn du das Programm später wieder installieren willst.") {

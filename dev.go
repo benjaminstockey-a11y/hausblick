@@ -38,6 +38,10 @@ type Fake struct {
 	ExeSumme   string
 	immi       string
 	RefreshTot bool
+	Media      []any
+	Clips      []any
+	Lokal      bool
+	Unscharf   bool
 }
 
 func startFake() *Fake {
@@ -122,9 +126,17 @@ func startFake() *Fake {
 		j(w, 200, map[string]any{"tier": "e006", "account_id": 77})
 	}))
 	mux.HandleFunc("GET /api/v3/accounts/77/homescreen", auth(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		lokal, scharf := "", !f.Unscharf
+		if f.Lokal {
+			lokal = "active"
+		}
+		f.mu.Unlock()
 		j(w, 200, map[string]any{
+			"networks":     []any{map[string]any{"id": 5, "name": "Zuhause", "armed": scharf}},
+			"sync_modules": []any{map[string]any{"id": 50, "network_id": 5, "local_storage_enabled": true, "local_storage_status": lokal}},
 			"cameras": []any{
-				map[string]any{"id": 1, "name": "Einfahrt", "network_id": 5, "type": "catalina", "status": "done", "battery": "ok", "thumbnail": "/media/t1", "serial": "G8T1000000000001"},
+				map[string]any{"id": 1, "name": "Einfahrt", "network_id": 5, "type": "catalina", "status": "done", "battery": "ok", "enabled": true, "thumbnail": "/media/t1", "serial": "G8T1000000000001"},
 				map[string]any{"id": 2, "name": "Garten", "network_id": 5, "type": "sedona", "status": "done", "battery": "low", "thumbnail": 1766570000, "serial": "G8T1000000000002"}},
 			"owls":      []any{map[string]any{"id": 3, "name": "Flur", "network_id": 5, "type": "owl", "status": "online", "thumbnail": "/media/t3?ts=1&ext=", "serial": "G8T1000000000003"}},
 			"doorbells": []any{map[string]any{"id": 4, "name": "Haustür", "network_id": 5, "type": "lotus", "status": "offline", "battery": "ok", "thumbnail": nil, "serial": "G8T1000000000004"}}})
@@ -138,6 +150,24 @@ func startFake() *Fake {
 	mux.HandleFunc("GET /media/t1.jpg", bild("1"))
 	mux.HandleFunc("GET /media/t3", bild("3"))
 	mux.HandleFunc("GET /api/v3/media/accounts/77/networks/5/sedona/2/thumbnail/thumbnail.jpg", bild("2"))
+	mux.HandleFunc("POST /api/v4/accounts/77/media", auth(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := time.Parse("2006-01-02T15:04:05-0700", r.URL.Query().Get("start_time")); err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		j(w, 200, map[string]any{"media": append([]any{}, f.Media...), "pagination_key": nil})
+	}))
+	mux.HandleFunc("POST /api/v1/accounts/77/networks/5/sync_modules/50/local_storage/manifest/request", auth(func(w http.ResponseWriter, r *http.Request) {
+		j(w, 200, map[string]any{"id": 60, "network_id": 5})
+	}))
+	mux.HandleFunc("GET /api/v1/accounts/77/networks/5/sync_modules/50/local_storage/manifest/request/60", auth(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		j(w, 200, map[string]any{"manifest_id": "1", "clips": append([]any{}, f.Clips...)})
+	}))
+	mux.HandleFunc("POST /test/bewegung", func(w http.ResponseWriter, r *http.Request) { f.clip(1, "Einfahrt", "pir", 0) })
 	live := auth(func(w http.ResponseWriter, r *http.Request) {
 		j(w, 200, map[string]any{"command_id": 900, "polling_interval": 1, "server": "immis://" + f.immi + "/live/CONN1234567890AB__x?client_id=42", "liveview_token": "LT"})
 	})
@@ -212,6 +242,12 @@ func startFake() *Fake {
 	return f
 }
 
+func (f *Fake) clip(id int, name, quelle string, alter time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Media = append(f.Media, map[string]any{"id": 1000 + len(f.Media), "created_at": time.Now().Add(-alter).UTC().Format(time.RFC3339), "device_id": id, "device_name": name, "network_id": 5, "source": quelle, "clip_length": 5})
+}
+
 func (f *Fake) serveImmi(c net.Conn) {
 	defer c.Close()
 	h := make([]byte, 122)
@@ -262,5 +298,7 @@ func (f *Fake) serveImmi(c net.Conn) {
 func devStart() {
 	if os.Getenv("HAUSBLICK_ECHT") == "" {
 		startFake()
+		fmt.Println(oauthBase)
+		taktCloud = time.Second
 	}
 }

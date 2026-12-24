@@ -134,12 +134,14 @@ func (s *Store) checkPin(pin string) error {
 /* ---------- Einstellungen (nicht geheim) ---------- */
 
 type Einstellungen struct {
-	AutoUpdate bool `json:"autoUpdate"`
+	AutoUpdate  bool `json:"autoUpdate"`
+	Bewegung    bool `json:"bewegung"`    // Livebild bei Bewegung öffnen
+	Hintergrund bool `json:"hintergrund"` // ohne Fenster weiterlaufen und mit Windows starten
 }
 
 func settingsPath() string { return filepath.Join(dataDir(), "einstellungen.json") }
 func loadSettings() Einstellungen {
-	e := Einstellungen{AutoUpdate: true}
+	e := Einstellungen{AutoUpdate: true, Bewegung: true}
 	if b, err := os.ReadFile(settingsPath()); err == nil {
 		_ = json.Unmarshal(b, &e)
 	}

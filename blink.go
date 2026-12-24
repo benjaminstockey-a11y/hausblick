@@ -54,7 +54,8 @@ type Kamera struct {
 	Serial string `json:"-"`
 	Thumb  string `json:"thumb"`
 	Online bool   `json:"online"`
-	Akku   string `json:"akku"` // ok, low oder leer (Netzbetrieb)
+	Wacht  bool   `json:"wacht"` // Bewegungserkennung an und System scharf
+	Akku   string `json:"akku"`  // ok, low oder leer (Netzbetrieb)
 	rawID  int64
 }
 
@@ -64,9 +65,18 @@ type Blink struct {
 	tokMu   sync.Mutex
 	camMu   sync.Mutex
 	cams    []Kamera
+	module  []syncModul
 	camsAt  time.Time
 	loginMu sync.Mutex
 	pend    *pending
+}
+
+type syncModul struct{ ID, Netz int64 }
+
+func (b *Blink) syncModule() []syncModul {
+	b.camMu.Lock()
+	defer b.camMu.Unlock()
+	return b.module
 }
 
 type pending struct {
@@ -400,6 +410,7 @@ type rohKamera struct {
 	Battery   string          `json:"battery"`
 	Thumbnail json.RawMessage `json:"thumbnail"`
 	Serial    string          `json:"serial"`
+	Enabled   bool            `json:"enabled"`
 }
 
 func (b *Blink) kameras(frisch bool) ([]Kamera, error) {
@@ -416,16 +427,39 @@ func (b *Blink) kameras(frisch bool) ([]Kamera, error) {
 	if code != 200 {
 		return nil, blinkMeldung(body, code)
 	}
-	var h struct{ Cameras, Owls, Doorbells []rohKamera }
+	var h struct {
+		Cameras, Owls, Doorbells []rohKamera
+		Networks                 []struct {
+			ID    int64
+			Armed bool
+		}
+		Module []struct {
+			ID      int64  `json:"id"`
+			Netz    int64  `json:"network_id"`
+			Enabled bool   `json:"local_storage_enabled"`
+			Status  string `json:"local_storage_status"`
+		} `json:"sync_modules"`
+	}
 	if err := json.Unmarshal(body, &h); err != nil {
 		logf("Kameraliste nicht lesbar: %v", err)
 		return nil, errors.New("Die Kameraliste von Blink ist nicht lesbar.")
+	}
+	scharf := map[int64]bool{}
+	for _, n := range h.Networks {
+		scharf[n.ID] = n.Armed
+	}
+	b.module = nil
+	for _, m := range h.Module {
+		if m.Enabled && m.Status == "active" {
+			b.module = append(b.module, syncModul{m.ID, m.Netz})
+		}
 	}
 	out := []Kamera{}
 	add := func(l []rohKamera, art string) {
 		for _, c := range l {
 			k := Kamera{ID: art + "-" + strconv.FormatInt(c.ID, 10), rawID: c.ID, Name: c.Name, Art: art, Typ: c.Type, Netz: c.Network, Serial: c.Serial}
 			k.Online = c.Status == "" || c.Status == "online" || c.Status == "done"
+			k.Wacht = c.Enabled && scharf[c.Network]
 			if art != "mini" {
 				k.Akku = strings.ToLower(c.Battery)
 			}
