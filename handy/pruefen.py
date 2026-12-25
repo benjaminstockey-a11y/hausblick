@@ -1,8 +1,36 @@
 """Spielt die Handy-App im Android-Emulator durch (mit nachgestellten Diensten). Läuft auf GitHub."""
 import base64, re, subprocess, sys, time, urllib.request
-from playwright.sync_api import sync_playwright
+import json
+import websocket
 
 PAKET = "de.hausblick.app"
+
+class Seite:
+    """Steuert die Oberfläche über die Entwicklerschnittstelle der Android-Ansicht."""
+    def __init__(self):
+        for _ in range(40):
+            try:
+                l = [x for x in json.load(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=5)) if x["type"] == "page"]
+                if l: break
+            except OSError: pass
+            time.sleep(.5)
+        self.ws = websocket.create_connection(l[0]["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
+        self.n = 0
+    def js(self, x):
+        self.n += 1
+        self.ws.send(json.dumps({"id": self.n, "method": "Runtime.evaluate", "params": {"expression": x, "returnByValue": True, "awaitPromise": True, "userGesture": True}}))
+        while True:
+            a = json.loads(self.ws.recv())
+            if a.get("id") == self.n:
+                r = a["result"]
+                if "exceptionDetails" in r: raise RuntimeError(json.dumps(r["exceptionDetails"])[:600])
+                return r["result"].get("value")
+    def da(self, sel, text=None, s=40):
+        """Wartet auf ein sichtbares Element (mit genau diesem Text) und merkt es sich in window.__e."""
+        x = f"(()=>{{window.__e=[...document.querySelectorAll({json.dumps(sel)})].find(e=>e.getClientRects().length&&({json.dumps(text)}===null||e.textContent.trim()==={json.dumps(text)}));return !!window.__e}})()"
+        return warte(sel + " " + str(text), lambda: self.js(x), s)
+    def tippe(self, sel, text=None): self.da(sel, text); self.js("__e.click()")
+    def fuelle(self, sel, wert): self.da(sel); self.js(f"__e.focus();__e.value={json.dumps(wert)};__e.dispatchEvent(new Event('input',{{bubbles:true}}))")
 def adb(*a, check=True):
     r = subprocess.run(["adb", *a], capture_output=True, text=True)
     if check and r.returncode: print("adb", a, r.stdout, r.stderr); sys.exit(1)
@@ -32,31 +60,29 @@ netz = warte("Netz", lambda: re.search(r"NETZ .*", log()))[0]; print(netz)
 assert netz.startswith("NETZ true"), "Namensauflösung oder Zertifikate"
 pid = adb("shell", "pidof", PAKET).split()[0]
 adb("forward", "tcp:9222", "localabstract:webview_devtools_remote_" + pid)
-with sync_playwright() as p:
-    b = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
-    g = b.contexts[0].pages[0]
-    g.set_default_timeout(30000)
-    g.on("pageerror", lambda e: print("FEHLER", e))
-    print("Browser", g.evaluate("navigator.userAgent"))
-    g.wait_for_selector("#kameras form")
-    assert g.evaluate("document.documentElement.className") == "handy"
-    bild("start")
-    g.fill("[name=email]", "t@e.de"); g.fill("[name=passwort]", "richtig"); g.click('button:text-is("Anmelden")')
-    g.fill("[name=code]", "123456"); g.click('button:text-is("Bestätigen")'); g.wait_for_selector(".kamera")
-    g.fill("[name=token]", "tok"); g.fill("[name=secret]", "geheim"); g.fill("[name=pin]", "4711"); g.click('button:text-is("Verbinden")')
-    g.wait_for_selector(".zu .zustand"); time.sleep(1); bild("uebersicht")
-    g.click("#einstellungen"); g.locator('.zeile:has-text("Entriegeln mit Fingerabdruck") button').click()
-    g.fill("dialog [name=pin]", "4711"); g.click("dialog button[type=submit]"); time.sleep(1); post("/test/finger?ok=1")
-    g.wait_for_selector('#leiste:has-text("eingeschaltet")'); print("Finger eingeschaltet")
-    # Schnellzugriff wie von der Kachel, App läuft schon
-    adb("shell", "am", "start", "-n", PAKET + "/.MainActivity", "--es", "ziel", "klingel")
-    g.wait_for_selector(".zeichen"); time.sleep(2)
-    print("Video", g.evaluate("(()=>{const v=document.querySelector('video');return [v.videoWidth,v.currentTime]})()"), "|", g.inner_text(".ruf"))
-    assert g.evaluate("document.querySelector('video').currentTime") > 0.5
-    bild("schnellzugriff")
-    post("/test/finger?ok=1"); g.wait_for_selector(".offen .zustand"); print("entriegelt")
-    adb("shell", "input", "keyevent", "HOME"); time.sleep(2)
-    print("Livebild im Hintergrund aus:", "de.hausblick" not in adb("shell", "dumpsys window | grep mCurrentFocus"))
+g = Seite()
+print("Browser", g.js("navigator.userAgent"))
+g.da("#kameras form")
+assert g.js("document.documentElement.className") == "handy"
+bild("start")
+g.fuelle("[name=email]", "t@e.de"); g.fuelle("[name=passwort]", "richtig"); g.tippe("button", "Anmelden")
+g.fuelle("[name=code]", "123456"); g.tippe("button", "Bestätigen"); g.da(".kamera")
+g.fuelle("[name=token]", "tok"); g.fuelle("[name=secret]", "geheim"); g.fuelle("#tuer [name=pin]", "4711"); g.tippe("button", "Verbinden")
+g.da(".zu .zustand"); time.sleep(1); bild("uebersicht")
+g.tippe("#einstellungen"); time.sleep(1); bild("einstellungen")
+g.js("[...document.querySelectorAll('dialog .zeile')].find(z=>z.textContent.includes('Entriegeln mit Fingerabdruck')).querySelector('button').click()")
+g.fuelle("dialog [name=pin]", "4711"); g.tippe("dialog button[type=submit]"); time.sleep(1); post("/test/finger?ok=1")
+warte("Finger an", lambda: g.js("stand.finger")); print("Finger eingeschaltet")
+# Schnellzugriff wie von der Kachel, App läuft schon
+adb("shell", "am", "start", "-n", PAKET + "/.MainActivity", "--es", "ziel", "klingel")
+g.da(".zeichen"); time.sleep(3)
+print("Video", g.js("(()=>{const v=document.querySelector('video');return [v.videoWidth,v.currentTime]})()"), "|", g.js("document.querySelector('.ruf').textContent"))
+assert g.js("document.querySelector('video').currentTime") > 0.5
+bild("schnellzugriff")
+post("/test/finger?ok=1"); g.da(".offen .zustand"); print("entriegelt")
+adb("shell", "input", "keyevent", "HOME"); time.sleep(3)
+print("Livebild im Hintergrund:", g.js("[document.hidden, document.querySelectorAll('.live').length]"))
+g.ws.close()
 adb("shell", "am", "force-stop", PAKET); time.sleep(1); adb("logcat", "-c")
 # Kaltstart über den Schnellzugriff: Anmeldung muss gespeichert sein
 adb("shell", "am", "start", "-W", "-n", PAKET + "/.MainActivity", "--es", "ziel", "klingel")
@@ -64,10 +90,9 @@ warte("Neustart", lambda: "DIENST" in log())
 pid = adb("shell", "pidof", PAKET).split()[0]
 adb("forward", "tcp:9222", "localabstract:webview_devtools_remote_" + pid)
 time.sleep(4)
-with sync_playwright() as p:
-    g = p.chromium.connect_over_cdp("http://127.0.0.1:9222").contexts[0].pages[0]
-    s = g.evaluate("JSON.stringify([stand.email||'', stand.switchbot, stand.finger, location.search])")
-    print("nach Neustart:", s); bild("neustart")
-    assert '"t@e.de"' in s or "Anmeld" in g.inner_text("body")
+g = Seite()
+print("nach Neustart:", g.js("JSON.stringify([stand.email||'', stand.switchbot, stand.finger, location.search])"))
+assert g.js("stand.email") == "t@e.de" and g.js("stand.finger"), "Anmeldung nicht gespeichert"
+bild("neustart")
 print("Kacheldienst:", "TuerKachel" in adb("shell", "dumpsys", "package", PAKET))
 print("ALLES GUT")

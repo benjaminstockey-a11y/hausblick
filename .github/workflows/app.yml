@@ -32,7 +32,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg imagemagick >/dev/null
-          pip install -q playwright
+          pip install -q websocket-client
           bash handy/bauen.sh o r test.apk test
           keytool -genkeypair -keystore test.jks -storepass testtest -alias t -keyalg RSA -keysize 2048 -validity 30 -dname CN=Test 2>/dev/null
           "$(ls -d "$ANDROID_HOME"/build-tools/3[4-6]* | sort -V | tail -1)/apksigner" sign --ks test.jks --ks-pass pass:testtest test.apk
