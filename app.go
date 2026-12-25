@@ -156,7 +156,7 @@ func (a *app) routes() http.Handler {
 			email = g.Blink.Email
 		}
 		return map[string]any{"version": Version, "updates": RepoOwner != "", "blink": g.Blink != nil, "email": email,
-			"switchbot": g.SBToken != "", "push": a.push.stand(), "einstellungen": loadSettings()}, nil
+			"switchbot": g.SBToken != "", "push": a.push.stand(), "finger": g.Finger, "einstellungen": loadSettings()}, nil
 	}))
 	mux.HandleFunc("POST /api/einstellungen", a.json(func(r *http.Request) (any, error) {
 		var e Einstellungen
@@ -211,12 +211,15 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/systeme", a.json(func(r *http.Request) (any, error) { return a.blink.systeme() }))
 	mux.HandleFunc("POST /api/systeme/scharf", a.json(func(r *http.Request) (any, error) { return nil, a.blink.schaerfe(r.Context(), true) }))
 	mux.HandleFunc("POST /api/systeme/unscharf", a.json(func(r *http.Request) (any, error) {
-		var q struct{ Pin string }
+		var q struct {
+			Pin    string
+			Finger bool
+		}
 		if err := lese(r, &q); err != nil {
 			return nil, err
 		}
 		if len(a.st.get().PinHash) > 0 { // Alarm abschalten ist so heikel wie Entriegeln
-			if err := a.st.checkPin(q.Pin); err != nil {
+			if err := a.bestaetige(r, q.Finger, q.Pin, "HausBlick: Blink unscharf schalten"); err != nil {
 				return nil, err
 			}
 		}
@@ -252,7 +255,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/tuer/verbinden", a.json(a.tuerVerbinden))
 	mux.HandleFunc("POST /api/tuer/trennen", a.json(func(r *http.Request) (any, error) {
 		a.setTuer(nil)
-		return nil, a.st.update(func(g *Geheim) { g.SBToken, g.SBSecret, g.PinHash, g.PinSalt = "", "", nil, nil })
+		return nil, a.st.update(func(g *Geheim) { g.SBToken, g.SBSecret, g.PinHash, g.PinSalt, g.Finger = "", "", nil, nil, false })
 	}))
 	mux.HandleFunc("POST /api/tuer/pin", a.json(func(r *http.Request) (any, error) {
 		var q struct{ Alt, Neu string }
@@ -264,6 +267,12 @@ func (a *app) routes() http.Handler {
 		}
 		return nil, a.st.setPin(q.Neu)
 	}))
+	mux.HandleFunc("GET /api/finger", a.json(func(r *http.Request) (any, error) {
+		i := fingerStand()
+		i.An = a.st.get().Finger
+		return i, nil
+	}))
+	mux.HandleFunc("POST /api/finger", a.json(a.fingerSchalten))
 	mux.HandleFunc("GET /api/tuer", a.json(func(r *http.Request) (any, error) { return a.schloesser() }))
 	mux.HandleFunc("GET /api/tuer/status", a.json(func(r *http.Request) (any, error) {
 		id, err := a.schlossID(r.URL.Query().Get("id"))
@@ -543,7 +552,10 @@ func (a *app) tuerVerbinden(r *http.Request) (any, error) {
 }
 
 func (a *app) tuerBefehl(r *http.Request, cmd string) (any, error) {
-	var q struct{ ID, Pin string }
+	var q struct {
+		ID, Pin string
+		Finger  bool
+	}
 	if err := lese(r, &q); err != nil {
 		return nil, err
 	}
@@ -552,7 +564,7 @@ func (a *app) tuerBefehl(r *http.Request, cmd string) (any, error) {
 		return nil, err
 	}
 	if cmd == "unlock" {
-		if err := a.st.checkPin(q.Pin); err != nil {
+		if err := a.bestaetige(r, q.Finger, q.Pin, "HausBlick: Haustür entriegeln"); err != nil {
 			return nil, err
 		}
 	}

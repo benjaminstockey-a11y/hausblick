@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdh"
 	"crypto/hmac"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -54,6 +56,8 @@ type Fake struct {
 	Logins     [][]byte
 	Tuer       string
 }
+
+var fingerTest = make(chan bool)
 
 func startFake() *Fake {
 	f := &Fake{Lock: "lock", Tuer: "closed", ExeInhalt: []byte("MZtest"), ExeVersion: "9.0.0"}
@@ -241,6 +245,7 @@ func startFake() *Fake {
 	mux.HandleFunc("POST /api/v1/accounts/77/networks/5/state/arm", umschalten(false))
 	mux.HandleFunc("POST /api/v1/accounts/77/networks/5/state/disarm", umschalten(true))
 	mux.HandleFunc("POST /test/tueroffen", func(w http.ResponseWriter, r *http.Request) { f.mu.Lock(); f.Tuer = "open"; f.mu.Unlock() })
+	mux.HandleFunc("POST /test/finger", func(w http.ResponseWriter, r *http.Request) { fingerTest <- r.URL.Query().Get("ok") == "1" })
 	mux.HandleFunc("POST /test/push", func(w http.ResponseWriter, r *http.Request) {
 		if !f.klingelPush("button_press", "p"+fmt.Sprint(time.Now().UnixNano()), 4, time.Now()) {
 			w.WriteHeader(500)
@@ -463,6 +468,22 @@ func devStart() {
 	if os.Getenv("HAUSBLICK_ECHT") == "" {
 		startFake()
 		fmt.Println(oauthBase)
+		fingerStand = func() FingerInfo {
+			return FingerInfo{Leser: true, Bereit: true, Gesicht: os.Getenv("HAUSBLICK_GESICHT") != ""}
+		}
+		fingerPruefen = func(ctx context.Context, text string) error {
+			fmt.Println("FINGER", text)
+			select {
+			case <-ctx.Done():
+				fmt.Println("FINGER-ENDE")
+				return errFingerAbbruch
+			case ok := <-fingerTest:
+				if ok {
+					return nil
+				}
+				return errors.New("Der Finger wurde zu oft nicht erkannt. Nimm die PIN.")
+			}
+		}
 		taktCloud, taktPush = time.Second, 5*time.Second
 	}
 }

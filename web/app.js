@@ -34,11 +34,13 @@ function symbol(name) { const t = document.createElement('template'); t.innerHTM
 function beschrifte(b, name, text) { b.replaceChildren(symbol(name)); b.title = text; b.setAttribute('aria-label', text); return b; }
 const symbolKnopf = (name, text, onclick, hidden) => beschrifte(el('button.symbol', {onclick, hidden}), name, text);
 
-async function ruf(weg, daten, methode) {
+async function ruf(weg, daten, methode, abbruch) {
   let r;
   try {
-    r = await fetch('/api/' + weg, {method: methode || (daten ? 'POST' : 'GET'), headers: {'X-Key': KEY, 'Content-Type': 'application/json'}, body: daten ? JSON.stringify(daten) : undefined});
-  } catch { throw new Error('HausBlick läuft nicht mehr. Schließe das Fenster und öffne das Programm neu.'); }
+    r = await fetch('/api/' + weg, {method: methode || (daten ? 'POST' : 'GET'), headers: {'X-Key': KEY, 'Content-Type': 'application/json'}, body: daten ? JSON.stringify(daten) : undefined, signal: abbruch});
+  } catch (f) {
+    if (f.name === 'AbortError') throw f;
+    throw new Error('HausBlick läuft nicht mehr. Schließe das Fenster und öffne das Programm neu.'); }
   if (r.status === 403) { location.reload(); return new Promise(() => {}); }
   const j = await r.json();
   if (!j.ok) { const f = new Error(j.fehler); f.abgemeldet = j.abgemeldet; throw f; }
@@ -94,7 +96,7 @@ class Kachel {
     this.zeit = new Date(zeit).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
     this.e.classList.add('vorn');
     if (this.startet) return;
-    if (this.player) { this.markieren(); if (this.vonSelbst) this.frist(); return; }
+    if (this.player) { this.markieren(); if (this.vonSelbst) this.frist(); if (this.klingel && this.video?.currentTime > 0) fingerBeimKlingeln(this); return; }
     this.live(false, true);
   }
   frist() {
@@ -134,7 +136,7 @@ class Kachel {
       if (!lief) return this.fehler(new Error('Von der Kamera kam kein Bild. Versuch es noch einmal.'));
       this.pause('Die Übertragung ist beendet. Blink begrenzt Livebilder auf etwa 5 Minuten.', ohneTon);
     };
-    this.video.onplaying = () => { if (lauf !== this.lauf) return; lief = true; this.lage(); this.voll.hidden = false; this.ton.hidden = !!ohneTon; this.tonText(); if (!this.marke) { this.markieren(); if (this.vonSelbst) this.frist(); } };
+    this.video.onplaying = () => { if (lauf !== this.lauf) return; lief = true; this.lage(); this.voll.hidden = false; this.ton.hidden = !!ohneTon; this.tonText(); if (!this.marke) { this.markieren(); if (this.vonSelbst) this.frist(); } if (this.klingel) fingerBeimKlingeln(this); };
     this.player.on(mpegts.Events.LOADING_COMPLETE, ende);
     this.player.on(mpegts.Events.ERROR, (art, was) => {
       if (lauf !== this.lauf) return;
@@ -154,6 +156,7 @@ class Kachel {
   }
   aus() {
     clearTimeout(this.wache); clearTimeout(this.schluss); this.bleib.hidden = true;
+    if (fingerLauf?.kachel === this) fingerLauf.abbrechen(); // ohne Bild keine offene Fingerabfrage
     if (document.fullscreenElement === this.e) document.exitFullscreen();
     try { this.player?.destroy(); } catch {}
     this.player = null;
@@ -229,6 +232,7 @@ $('#scharf').onclick = async () => {
   if (!scharf && stand.switchbot) {
     dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'Blink unscharf schalten'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
       el('p.hinweis', null, 'Solange Blink unscharf ist, melden die Kameras keine Bewegung.'),
+      stand.finger ? el('button.neben', {onclick: async e => { const k = e.currentTarget; k.disabled = true; try { await ruf('systeme/unscharf', {finger: true}); await ladeKameras(true); dialog.close(); } catch (f) { leiste(f.message); } k.disabled = false; }}, 'Mit Fingerabdruck unscharf schalten') : '',
       formular([{name: 'pin', text: 'PIN der Haustür', art: 'password', zahl: true, max: 8, klasse: 'pin'}], 'Unscharf schalten', async d => { await schalte(false, d.pin); dialog.close(); }, 'Schaltet um …'));
     dialog.showModal();
     return;
@@ -330,25 +334,45 @@ function zeigeTuer(s) {
     s.tuer && stand.einstellungen.tuersensor ? zeile('Tür', s.tuer === 'offen' ? 'Steht offen' : 'Geschlossen', s.tuer === 'offen') : [],
     s.akku >= 0 ? zeile('Batterie', s.akku + ' %', s.akku <= 20) : [],
     s.zustand !== 'unbekannt' ? zeile('Zuletzt abgefragt', new Date().toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'})) : []].flat());
-  if (!$('#tasten form')) tasten(s.zustand);
+  if (!$('#tasten form') && !fingerLauf) tasten(s.zustand);
 }
 function tasten(z) {
-  const auf = el('button', {class: z === 'zu' ? 'haupt' : 'neben', onclick: pinFrage}, 'Entriegeln');
+  const auf = el('button', {class: z === 'zu' ? 'haupt' : 'neben', onclick: () => stand.finger ? mitFinger() : pinFrage()}, 'Entriegeln');
   const zu = el('button', {class: z === 'zu' ? 'neben' : 'haupt', onclick: () => tuerBefehl('verriegeln')}, 'Verriegeln');
   $('#tasten').replaceChildren(...(z === 'zu' ? [auf] : z === 'offen' ? [zu] : [zu, auf]));
 }
 function pinFrage() {
   $('#tfehler').textContent = '';
   const form = formular([{name: 'pin', text: 'PIN zum Entriegeln', art: 'password', zahl: true, max: 8, klasse: 'pin'}], 'Jetzt entriegeln', d => tuerBefehl('entriegeln', d.pin), 'Prüft PIN …');
-  $('#tasten').replaceChildren(form, el('button.still', {onclick: () => { tasten(zuletzt); }}, 'Abbrechen'));
+  $('#tasten').replaceChildren(form, stand.finger ? el('button.neben', {onclick: () => mitFinger()}, 'Mit Fingerabdruck') : '', el('button.still', {onclick: () => { tasten(zuletzt); }}, 'Abbrechen'));
   form.querySelector('input').focus();
+}
+// Fingerabdruck über Windows Hello: Das Fenster dazu zeigt Windows selbst.
+let fingerLauf = null;
+async function mitFinger(kachel) {
+  if (fingerLauf || tuerArbeitet || !stand.finger || zuletzt === 'offen') return;
+  const steuerung = new AbortController();
+  const lauf = fingerLauf = {kachel, abbrechen: () => steuerung.abort()};
+  $('#tfehler').textContent = '';
+  $('#tasten').replaceChildren(kachel ? el('p.ruf', {role: 'status'}, 'Es klingelt. Sieh nach, wer da ist, und leg den Finger auf, um zu entriegeln.') : el('p.hinweis', {role: 'status'}, 'Leg den Finger auf den Leser.'),
+    el('button.neben', {onclick: () => { steuerung.abort(); pinFrage(); }}, 'Stattdessen PIN'), el('button.still', {onclick: () => { steuerung.abort(); tasten(zuletzt); }}, 'Abbrechen'));
+  try { await tuerBefehl('entriegeln', null, steuerung.signal); }
+  catch (f) { if (f.name !== 'AbortError') { pinFrage(); $('#tfehler').textContent = f.message; } }
+  finally { if (fingerLauf === lauf) fingerLauf = null; }
+}
+async function fingerBeimKlingeln(kachel) {
+  if (!stand.switchbot || !stand.finger || !stand.einstellungen.fingerSofort || stand.fingerGesicht) return;
+  for (let i = 0; i < 40 && (!$('#tasten') || zuletzt === 'unbekannt'); i++) await warte(250);
+  // Nur solange das Livebild der Klingel zu sehen ist und niemand gerade die PIN tippt.
+  if (!kachel.klingel || !kachel.video || !$('#tasten') || $('#tasten input')?.value) return;
+  mitFinger(kachel);
 }
 // Jemand steht vor der Tür: PIN-Feld gleich neben dem Livebild anbieten. Entriegelt wird nur mit PIN.
 let tuerRuf = false;
 async function tuerBereit(text) {
   if (!stand.switchbot) return;
   for (let i = 0; i < 40 && (!$('#tasten') || zuletzt === 'unbekannt'); i++) await warte(250); // Zustand kommt evtl. noch
-  if (!$('#tasten') || tuerArbeitet || zuletzt === 'offen') return;
+  if (!$('#tasten') || tuerArbeitet || fingerLauf || zuletzt === 'offen') return;
   if (!$('#tasten form')) { const vorher = document.activeElement; pinFrage(); if (vorher?.matches?.('input')) vorher.focus(); }
   tuerRuf = true;
   $('#tasten .ruf')?.remove();
@@ -359,13 +383,14 @@ function tuerZurueck() {
   if (tuerRuf && !tuerArbeitet && feld && !feld.value) tasten(zuletzt);
   tuerRuf = false;
 }
-async function tuerBefehl(was, pin) {
+async function tuerBefehl(was, pin, finger) {
   const lauf = ++tuerLauf, ziel = was === 'verriegeln' ? 'zu' : 'offen', s = schloss;
   $('#tfehler').textContent = '';
   tuerArbeitet = true;
   try {
-    if (!pin) $('#tasten').querySelectorAll('button').forEach(b => b.disabled = true);
-    await ruf('tuer/' + was, {id: s.id, pin});
+    if (!pin && !finger) $('#tasten').querySelectorAll('button').forEach(b => b.disabled = true);
+    await ruf('tuer/' + was, {id: s.id, pin: pin || '', finger: !!finger}, 'POST', finger);
+    if (finger) fingerLauf = null; // ab hier nicht mehr abbrechen
     tBereich.className = 'warten';
     $('#zustand').textContent = ziel === 'zu' ? 'Verriegelt …' : 'Entriegelt …';
     $('#tasten').replaceChildren();
@@ -379,7 +404,7 @@ async function tuerBefehl(was, pin) {
     zeigeTuer(st);
     if (st.zustand !== ziel) $('#tfehler').textContent = 'Der Befehl ist raus, aber das Schloss meldet noch nicht „' + TEXT[ziel] + '“. Sieh an der Tür nach.';
   } catch (f) {
-    if (pin) throw f; // steht dann unter dem PIN-Feld
+    if (pin || finger) throw f; // steht dann unter dem PIN-Feld
     if ($('#tasten')) { tasten(zuletzt); $('#tfehler').textContent = f.message; }
   } finally { if (lauf === tuerLauf) tuerArbeitet = false; }
 }
@@ -420,6 +445,11 @@ function einstellungen() {
     el('section', null, el('h3', null, 'Haustür'), el('div.zeile', null, el('span', null, stand.switchbot ? 'SwitchBot ist verbunden' : 'Nicht verbunden'),
       stand.switchbot && el('div.reihe', null, el('button.neben', {onclick: pinAendern}, 'PIN ändern'),
         zwei('Trennen', 'Wirklich trennen', async () => { await ruf('tuer/trennen', {}); stand.switchbot = false; tuerFormular(); }))),
+      stand.switchbot && el('div.zeile', null, el('span', null, stand.finger ? 'Fingerabdruck ist eingeschaltet' : 'Entriegeln mit Fingerabdruck'),
+        stand.finger ? zwei('Ausschalten', 'Wirklich ausschalten', async () => { await ruf('finger', {an: false}); await ladeStand(); if (schloss) tasten(zuletzt); }) : el('button.neben', {onclick: fingerEinrichten}, 'Einrichten')),
+      stand.switchbot && stand.finger && (stand.fingerGesicht
+        ? el('p.hinweis', null, 'Dieser Laptop kann dich auch am Gesicht erkennen. Deshalb fragt HausBlick beim Klingeln erst nach einem Klick auf „Entriegeln“. Sonst könnte die Tür aufgehen, nur weil du davorsitzt.')
+        : el('label.haken', null, haken('fingerSofort'), 'Beim Klingeln sofort nach dem Finger fragen')),
       stand.switchbot && el('label.haken', null, haken('tuersensor', ladeTuer), 'Türsensor auswerten (braucht den Magneten am Rahmen)')),
     el('section', null, el('h3', null, 'Bewegungsalarm'),
       el('label.haken', null, haken('bewegung'), 'Bei Bewegung das Livebild der Kamera öffnen'),
@@ -438,6 +468,18 @@ function einstellungen() {
     el('section', null, el('h3', null, 'Hilfe bei Fehlern'), el('div.zeile', null, el('p.hinweis', null, 'Das Protokoll enthält keine Passwörter, Schlüssel oder Bilder.'),
       el('button.neben', {onclick: async e => { const t = await (await fetch('/api/protokoll', {headers: {'X-Key': KEY}})).text(); await navigator.clipboard.writeText(t); e.target.textContent = 'Protokoll kopiert'; }}, 'Protokoll kopieren'))));
   dialog.open || dialog.showModal();
+}
+async function fingerEinrichten() {
+  const kopf = el('div.kopf', null, el('h2', null, 'Fingerabdruck einrichten'), symbolKnopf('zu', 'Schließen', () => dialog.close()));
+  const zurueck = el('button.still', {onclick: einstellungen}, 'Zurück');
+  dialog.replaceChildren(kopf, el('p.hinweis', null, 'Der Fingerabdruckleser wird gesucht …'));
+  let i; try { i = await ruf('finger'); } catch (f) { i = {grund: f.message}; }
+  if (!i.bereit) { dialog.replaceChildren(kopf, el('p.hinweis', null, i.grund), zurueck); return; }
+  dialog.replaceChildren(kopf,
+    el('p.hinweis', null, 'Gib einmal deine PIN ein und leg dann den Finger auf. HausBlick erfährt von Windows nur, ob der Finger stimmt.'),
+    el('p.hinweis', null, 'Windows nimmt statt des Fingers auch die Windows-PIN an. Wer sie kennt oder einen Finger auf diesem Laptop eingerichtet hat, kann dann auch die Haustür entriegeln.'),
+    formular([{name: 'pin', text: 'PIN der Haustür', art: 'password', zahl: true, max: 8, klasse: 'pin'}], 'Fingerabdruck einschalten',
+      async d => { await ruf('finger', {an: true, pin: d.pin}); await ladeStand(); dialog.close(); if (schloss) tasten(zuletzt); leiste('Der Fingerabdruck ist eingeschaltet.'); }, 'Finger auflegen …'), zurueck);
 }
 function pushEinrichten() {
   const fehler = el('p.fehler', {role: 'alert'});
@@ -486,13 +528,17 @@ async function sucheUpdate(beimStart) {
   let u; try { u = await ruf('update/pruefen'); } catch { return; }
   if (!u.neu) return;
   const marke = 'update-' + u.version;
-  const beschaeftigt = esLaeuftLive() || tuerArbeitet || dialog.open || $('#tasten form') || [...document.querySelectorAll('input')].some(i => i.value && i.type !== 'checkbox');
+  const beschaeftigt = esLaeuftLive() || tuerArbeitet || fingerLauf || dialog.open || $('#tasten form') || [...document.querySelectorAll('input')].some(i => i.value && i.type !== 'checkbox');
   if (beimStart && stand.einstellungen.autoUpdate && !beschaeftigt && !sessionStorage.getItem(marke)) { sessionStorage.setItem(marke, '1'); einspielen(u); }
   else updateLeiste(u);
 }
 
 /* ---------- Start ---------- */
-async function ladeStand() { stand = await ruf('stand'); }
+async function ladeStand() {
+  const s = await ruf('stand');
+  if (s.finger) { try { s.fingerGesicht = (await ruf('finger')).gesicht; } catch { s.fingerGesicht = true; } }
+  stand = s;
+}
 beschrifte($('#einstellungen'), 'regler', 'Einstellungen');
 beschrifte($('#aktualisieren'), 'neu', 'Aktualisieren');
 $('#einstellungen').onclick = async () => { await ladeStand(); einstellungen(); };

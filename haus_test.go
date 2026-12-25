@@ -421,3 +421,60 @@ func TestScharfUndStumm(t *testing.T) {
 		t.Fatalf("stumme Kamera: %d Meldungen", len(h))
 	}
 }
+
+func TestFinger(t *testing.T) {
+	f, p := start(t)
+	altP, altS := fingerPruefen, fingerStand
+	defer func() { fingerPruefen, fingerStand = altP, altS }()
+	var antwort error
+	gefragt := 0
+	fingerPruefen = func(context.Context, string) error { gefragt++; return antwort }
+	fingerStand = func() FingerInfo { return FingerInfo{Bereit: true} }
+	z := func() string { time.Sleep(50 * time.Millisecond); f.mu.Lock(); defer f.mu.Unlock(); return f.Lock }
+	auf := map[string]any{"id": "L1", "finger": true}
+	p.muss("POST", "/api/tuer/verbinden", map[string]string{"token": "tok", "secret": "geheim", "pin": "4711"})
+	if ok, _, _ := p.ruf("POST", "/api/tuer/entriegeln", auf); ok || gefragt != 0 || z() != "lock" {
+		t.Fatal("Finger ohne Einschalten angenommen")
+	}
+	if ok, _, _ := p.ruf("POST", "/api/finger", map[string]any{"an": true, "pin": "0000"}); ok || gefragt != 0 {
+		t.Fatal("mit falscher PIN eingeschaltet")
+	}
+	antwort = errFingerAbbruch
+	if ok, _, _ := p.ruf("POST", "/api/finger", map[string]any{"an": true, "pin": "4711"}); ok || p.a.st.get().Finger {
+		t.Fatal("trotz abgelehntem Finger eingeschaltet")
+	}
+	antwort = nil
+	p.muss("POST", "/api/finger", map[string]any{"an": true, "pin": "4711"})
+	antwort = errFingerAbbruch
+	if ok, _, _ := p.ruf("POST", "/api/tuer/entriegeln", auf); ok || z() != "lock" {
+		t.Fatal("abgelehnter Finger entriegelt")
+	}
+	antwort = nil
+	p.muss("POST", "/api/tuer/entriegeln", auf)
+	if z() != "unlock" {
+		t.Fatal("Finger entriegelt nicht")
+	}
+	p.muss("POST", "/api/tuer/trennen", map[string]string{})
+	if p.a.st.get().Finger {
+		t.Fatal("Finger bleibt nach dem Trennen an")
+	}
+}
+
+// Windows gibt hier ohne Leser „nicht verfügbar“ zurück; wichtig ist, dass der Aufruf sauber durchläuft und nie bestätigt.
+func TestWindowsHello(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("HAUSBLICK_DATEN", d)
+	t.Setenv("APPDATA", d)
+	i := helloStand()
+	ctx, c := context.WithTimeout(t.Context(), 3*time.Second)
+	defer c()
+	err := helloPruefen(ctx, "Test")
+	log, _ := os.ReadFile(logPath())
+	t.Logf("%+v / %v / %s", i, err, log)
+	if err == nil {
+		t.Fatal("ohne Finger bestätigt")
+	}
+	if needSetup && bytes.Contains(log, []byte("0x8")) {
+		t.Fatal("Schnittstelle fehlerhaft")
+	}
+}

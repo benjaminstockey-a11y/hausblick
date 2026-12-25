@@ -5,6 +5,7 @@ package main
 // Ersatz für die Windows-Teile, damit sich Programmkern und Oberfläche unter Linux testen lassen.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -36,4 +37,9 @@ func dataDir() string {
 	}
 	_ = os.MkdirAll(d, 0o700)
 	return d
+}
+
+func helloStand() FingerInfo { return FingerInfo{Grund: "Nur unter Windows verfügbar."} }
+func helloPruefen(context.Context, string) error {
+	return errors.New("nur unter Windows")
 }
