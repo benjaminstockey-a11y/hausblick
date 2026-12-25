@@ -23,6 +23,7 @@ const SYMBOLE = {
   neu: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/>',
   regler: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
   glocke: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 21h4"/>',
+  schild: '<path d="M12 3.5l7 2.5v5.5c0 4.3-2.9 7.4-7 9-4.1-1.6-7-4.7-7-9V6z"/><path d="M9 12l2.2 2.2L15.3 10"/>',
   foto: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13.2" r="3.3"/>',
   ton: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.7a7.5 7.5 0 0 1 0 10.6"/>',
   stumm: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
@@ -198,11 +199,12 @@ async function ladeKameras(frisch) {
   const weg = l.filter(k => !k.online).length;
   $('#uebersicht').textContent = (l.length === 1 ? '1 Kamera' : l.length + ' Kameras') + (weg ? ', ' + weg + ' offline' : '');
   alarmKnopf();
+  try { systeme = await ruf('systeme'); scharfKnopf(); } catch {}
 }
 
 /* ---------- Bewegungsalarm ---------- */
 let wachend = 0;
-const UNSCHARF = 'Blink meldet gerade keine Bewegungen: Schalte in der Blink-App das System scharf und die Bewegungserkennung der Kameras ein.';
+const UNSCHARF = 'Blink meldet gerade keine Bewegungen: Schalte Blink oben scharf. Hilft das nicht, ist in der Blink-App die Bewegungserkennung der Kameras aus.';
 function alarmKnopf() {
   const b = $('#alarm'), an = stand.einstellungen.bewegung;
   b.hidden = !stand.blink;
@@ -210,6 +212,31 @@ function alarmKnopf() {
   b.classList.toggle('unscharf', !wachend);
   b.replaceChildren(symbol('glocke'), 'Bewegungsalarm ' + (!an ? 'aus' : wachend ? 'an' : 'an, Blink unscharf'));
 }
+// Scharf/unscharf gilt für alle Blink-Systeme des Kontos.
+let systeme = [];
+function scharfKnopf(text) {
+  const b = $('#scharf'), n = systeme.filter(s => s.scharf).length;
+  b.hidden = !stand.blink || !systeme.length;
+  b.className = 'still' + (n === systeme.length ? ' an' : n ? ' teils' : '');
+  b.replaceChildren(symbol('schild'), text || 'Blink ' + (n === systeme.length ? 'scharf' : n ? 'teilweise scharf' : 'unscharf'));
+}
+async function schalte(scharf, pin) {
+  await ruf('systeme/' + (scharf ? 'scharf' : 'unscharf'), {pin: pin || ''});
+  await ladeKameras(true);
+}
+$('#scharf').onclick = async () => {
+  const scharf = !systeme.every(s => s.scharf), b = $('#scharf');
+  if (!scharf && stand.switchbot) {
+    dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'Blink unscharf schalten'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
+      el('p.hinweis', null, 'Solange Blink unscharf ist, melden die Kameras keine Bewegung.'),
+      formular([{name: 'pin', text: 'PIN der Haustür', art: 'password', zahl: true, max: 8, klasse: 'pin'}], 'Unscharf schalten', async d => { await schalte(false, d.pin); dialog.close(); }, 'Schaltet um …'));
+    dialog.showModal();
+    return;
+  }
+  b.disabled = true; scharfKnopf('Schaltet um …');
+  try { await schalte(scharf); } catch (f) { leiste(f.message); }
+  b.disabled = false; scharfKnopf();
+};
 async function setzeEinstellung(name, wert) {
   const neu = {...stand.einstellungen, [name]: wert};
   await ruf('einstellungen', neu);
@@ -233,7 +260,7 @@ async function bewegung(id, zeit, klingel) {
 function blinkAbgemeldet(text) {
   stand.blink = false; $('#uebersicht').textContent = '';
   kacheln.forEach(k => k.stopp()); kacheln.clear();
-  alarmKnopf();
+  alarmKnopf(); systeme = []; scharfKnopf();
   blinkFormular(text);
 }
 
@@ -286,17 +313,21 @@ function tuerAnsicht() {
   tBereich.replaceChildren(
     el('h2', null, schloss.name),
     schloesser.length < 2 ? '' : el('div.wahl', null, schloesser.map(s => el('button.still', {'aria-pressed': String(s === schloss), onclick: () => { schloss = s; tuerAnsicht(); ladeTuer(); }}, s.name))),
-    bild, el('p.zustand', {id: 'zustand', role: 'status'}, 'Wird abgefragt …'), el('dl', {id: 'angaben'}), el('div.tasten', {id: 'tasten'}), el('p.fehler', {id: 'tfehler', role: 'alert'}));
+    bild, el('p.zustand', {id: 'zustand', role: 'status'}, 'Wird abgefragt …'), el('p.warnung', {id: 'twarnung', role: 'alert', hidden: true}, 'Der Türsensor meldet „offen“. Sieh an der Tür nach. Ist sie zu, sitzt der Magnet am Rahmen falsch oder das Schloss muss neu kalibriert werden.'), el('dl', {id: 'angaben'}), el('div.tasten', {id: 'tasten'}), el('p.fehler', {id: 'tfehler', role: 'alert'}));
   tasten('unbekannt');
 }
 let zuletzt = 'unbekannt';
 function zeigeTuer(s) {
   zuletzt = s.zustand;
   tBereich.className = s.zustand === 'bewegt' ? 'warten' : s.zustand;
+  // Riegel ausgefahren, Tür aber offen: Dann ist nichts verschlossen – nicht grün anzeigen.
+  const widerspruch = s.zustand === 'zu' && s.tuer === 'offen' && stand.einstellungen.tuersensor;
+  tBereich.classList.toggle('widerspruch', widerspruch);
+  $('#twarnung').hidden = !widerspruch;
   $('#zustand').textContent = TEXT[s.zustand];
   const zeile = (was, wert, warn) => [el('dt', null, was), el('dd', {class: warn && 'warn'}, wert)];
   $('#angaben').replaceChildren(...[
-    s.tuer ? zeile('Tür', s.tuer === 'offen' ? 'Steht offen' : 'Geschlossen', s.tuer === 'offen') : [],
+    s.tuer && stand.einstellungen.tuersensor ? zeile('Tür', s.tuer === 'offen' ? 'Steht offen' : 'Geschlossen', s.tuer === 'offen') : [],
     s.akku >= 0 ? zeile('Batterie', s.akku + ' %', s.akku <= 20) : [],
     s.zustand !== 'unbekannt' ? zeile('Zuletzt abgefragt', new Date().toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'})) : []].flat());
   if (!$('#tasten form')) tasten(s.zustand);
@@ -380,7 +411,7 @@ function einstellungen() {
   const auto = el('input', {type: 'checkbox'}); auto.checked = stand.einstellungen.autoUpdate;
   const meld = el('p.hinweis', {role: 'status'}), meldB = el('p.fehler', {role: 'alert'});
   auto.onchange = async () => { try { await setzeEinstellung('autoUpdate', auto.checked); } catch (f) { auto.checked = !auto.checked; meld.textContent = f.message; } };
-  const haken = name => { const h = el('input', {type: 'checkbox'}); h.checked = stand.einstellungen[name]; h.onchange = async () => { h.disabled = true; meldB.textContent = ''; try { await setzeEinstellung(name, h.checked); } catch (f) { h.checked = !h.checked; meldB.textContent = f.message; } h.disabled = false; }; return h; };
+  const haken = (name, danach) => { const h = el('input', {type: 'checkbox'}); h.checked = stand.einstellungen[name]; h.onchange = async () => { h.disabled = true; meldB.textContent = ''; try { await setzeEinstellung(name, h.checked); danach?.(); } catch (f) { h.checked = !h.checked; meldB.textContent = f.message; } h.disabled = false; }; return h; };
   const zwei = (knopf, frage, tun) => { const b = el('button.neben', {onclick: async () => { if (b.textContent !== frage) { b.textContent = frage; return; } dialog.close(); await tun(); }}, knopf); return b; };
   dialog.replaceChildren(
     el('div.kopf', null, el('h2', null, 'Einstellungen'), symbolKnopf('zu', 'Einstellungen schließen', () => dialog.close())),
@@ -388,18 +419,41 @@ function einstellungen() {
       stand.blink && zwei('Abmelden', 'Wirklich abmelden', async () => { await ruf('blink/abmelden', {}); blinkAbgemeldet(); }))),
     el('section', null, el('h3', null, 'Haustür'), el('div.zeile', null, el('span', null, stand.switchbot ? 'SwitchBot ist verbunden' : 'Nicht verbunden'),
       stand.switchbot && el('div.reihe', null, el('button.neben', {onclick: pinAendern}, 'PIN ändern'),
-        zwei('Trennen', 'Wirklich trennen', async () => { await ruf('tuer/trennen', {}); stand.switchbot = false; tuerFormular(); })))),
+        zwei('Trennen', 'Wirklich trennen', async () => { await ruf('tuer/trennen', {}); stand.switchbot = false; tuerFormular(); }))),
+      stand.switchbot && el('label.haken', null, haken('tuersensor', ladeTuer), 'Türsensor auswerten (braucht den Magneten am Rahmen)')),
     el('section', null, el('h3', null, 'Bewegungsalarm'),
       el('label.haken', null, haken('bewegung'), 'Bei Bewegung das Livebild der Kamera öffnen'),
+      [...kacheln.values()].map(k => { const h = el('input', {type: 'checkbox'}); h.checked = !stand.einstellungen.stumm.includes(k.k.id);
+        h.onchange = async () => { const rest = stand.einstellungen.stumm.filter(x => x !== k.k.id); try { await setzeEinstellung('stumm', h.checked ? rest : [...rest, k.k.id]); } catch (f) { h.checked = !h.checked; meldB.textContent = f.message; } };
+        return el('label.haken.unterpunkt', null, h, k.k.name); }),
       el('label.haken', null, haken('klingel'), 'Beim Klingeln Livebild und PIN-Feld zum Entriegeln zeigen'),
       el('label.haken', null, haken('hintergrund'), 'Auch bei geschlossenem Fenster wachen und mit Windows starten'),
       stand.blink && !wachend && el('p.hinweis', null, UNSCHARF), meldB),
+    stand.blink && el('section', null, el('h3', null, 'Schnelles Klingeln'), el('div.zeile', null,
+      el('p.hinweis', null, stand.push.verbunden ? 'Verbunden. Klingeln und Bewegung kommen sofort an.' : stand.push.fehler || (stand.push.an ? 'Verbindung wird aufgebaut …' : 'Noch nicht eingerichtet. Klingeln kommt verspätet an.')),
+      stand.push.an ? zwei('Abschalten', 'Wirklich abschalten', async () => { await ruf('push/trennen', {}); leiste('Schnelles Klingeln ist aus.'); }) : el('button.neben', {onclick: pushEinrichten}, 'Einrichten'))),
     el('section', null, el('h3', null, 'Updates'), el('div.zeile', null, el('span', null, 'Version ' + stand.version),
       el('button.neben', {onclick: async e => { const b = e.target; b.disabled = true; meld.textContent = 'Sucht …'; try { const u = await ruf('update/pruefen'); meld.textContent = u.neu ? '' : 'Du hast die neueste Version.'; if (u.neu) { dialog.close(); updateLeiste(u); } } catch (f) { meld.textContent = f.message; } b.disabled = false; }}, 'Nach Updates suchen')),
       el('label.haken', null, auto, 'Updates beim Start automatisch einspielen'), meld),
     el('section', null, el('h3', null, 'Hilfe bei Fehlern'), el('div.zeile', null, el('p.hinweis', null, 'Das Protokoll enthält keine Passwörter, Schlüssel oder Bilder.'),
       el('button.neben', {onclick: async e => { const t = await (await fetch('/api/protokoll', {headers: {'X-Key': KEY}})).text(); await navigator.clipboard.writeText(t); e.target.textContent = 'Protokoll kopiert'; }}, 'Protokoll kopieren'))));
   dialog.open || dialog.showModal();
+}
+function pushEinrichten() {
+  const fehler = el('p.fehler', {role: 'alert'});
+  dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'Schnelles Klingeln einrichten'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
+    el('p.hinweis', null, 'Dafür meldest du HausBlick einmal zusätzlich bei Blink an. Deine Blink-App bekommt ihre Meldungen weiterhin.'),
+    el('ol', null, el('li', null, 'Öffne die Blink-Seite und melde dich dort an. Blink schickt dir einen Code.'),
+      el('li', null, 'Am Ende steht dort „Unsupported Browser“. Das ist richtig so.'),
+      el('li', null, 'Kopiere die ganze Adresse aus der Adresszeile und füge sie hier ein. Das muss innerhalb weniger Minuten passieren.')),
+    el('div.reihe', null, el('button.neben', {onclick: async () => { fehler.textContent = ''; try { await ruf('push/seite', {}); } catch (f) { fehler.textContent = f.message; } }}, 'Blink-Seite öffnen')), fehler,
+    formular([{name: 'adresse', text: 'Adresse aus dem Browser'}], 'Verbinden', async d => {
+      await ruf('push/adresse', d);
+      for (let i = 0; i < 40; i++) { stand.push = await ruf('push'); if (stand.push.verbunden) break; await warte(500); }
+      if (!stand.push.verbunden) throw new Error('Angemeldet, aber die Verbindung steht noch nicht. HausBlick versucht es weiter, sieh gleich in den Einstellungen nach.');
+      dialog.close(); leiste('Schnelles Klingeln ist eingerichtet. Drück zum Test einmal auf die Klingel.');
+    }, 'Verbindet …'),
+    el('button.still', {onclick: einstellungen}, 'Zurück'));
 }
 function pinAendern() {
   dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'PIN ändern'), symbolKnopf('zu', 'Schließen', () => dialog.close())),

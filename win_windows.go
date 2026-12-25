@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -233,4 +234,12 @@ func fensterZeigen() {
 	const flags = 0x1 | 0x2 | 0x10                        // Größe, Position und Eingabefokus unverändert
 	pSetWindowPos.Call(h, ^uintptr(0), 0, 0, 0, 0, flags) // HWND_TOPMOST
 	pSetWindowPos.Call(h, ^uintptr(1), 0, 0, 0, 0, flags) // HWND_NOTOPMOST
+}
+
+// browserOeffnen öffnet eine Adresse im Standardbrowser.
+func browserOeffnen(u string) error {
+	if hidden("rundll32.exe", "url.dll,FileProtocolHandler", u).Start() != nil {
+		return errors.New("Der Browser ließ sich nicht öffnen.")
+	}
+	return nil
 }

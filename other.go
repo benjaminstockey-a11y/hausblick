@@ -26,6 +26,7 @@ func detached(string, ...string) error   { return errors.New("nur unter Windows"
 func replaceFile(a, b string) error      { return os.Rename(a, b) }
 func protect(b []byte) ([]byte, error)   { return b, nil }
 func unprotect(b []byte) ([]byte, error) { return b, nil }
+func browserOeffnen(u string) error      { fmt.Println("BROWSER", u); return nil }
 func fensterZeigen()                     {}
 func autostart(bool) error               { return nil }
 func dataDir() string {

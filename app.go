@@ -10,6 +10,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ type app struct {
 	started  time.Time
 	quit     chan struct{}
 	waechter *Waechter
+	push     *Push
 	hoerer   map[chan Bewegung]bool
 	once     sync.Once
 }
@@ -43,6 +45,8 @@ func newApp() *app {
 	a := &app{st: st, blink: newBlink(st), sb: &SwitchBot{&http.Client{Timeout: 20 * time.Second}}, key: uuid4(),
 		lives: map[string]*Live{}, started: time.Now(), quit: make(chan struct{}), hoerer: map[chan Bewegung]bool{}}
 	a.waechter = newWaechter(a.blink, a.bewegung)
+	a.push = newPush(st, a.waechter)
+	a.waechter.push = a.push.istVerbunden
 	return a
 }
 
@@ -70,6 +74,7 @@ func runApp(relaunch, still bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.waechter.lauf(ctx, func() bool { return loadSettings().wacht() && a.st.get().Blink != nil })
+	go a.push.lauf(ctx, func() bool { return loadSettings().wacht() })
 	if !relaunch && !still { // nach einem Update lädt sich das offene Fenster selbst neu
 		openWindow(url())
 	}
@@ -151,7 +156,7 @@ func (a *app) routes() http.Handler {
 			email = g.Blink.Email
 		}
 		return map[string]any{"version": Version, "updates": RepoOwner != "", "blink": g.Blink != nil, "email": email,
-			"switchbot": g.SBToken != "", "einstellungen": loadSettings()}, nil
+			"switchbot": g.SBToken != "", "push": a.push.stand(), "einstellungen": loadSettings()}, nil
 	}))
 	mux.HandleFunc("POST /api/einstellungen", a.json(func(r *http.Request) (any, error) {
 		var e Einstellungen
@@ -194,10 +199,44 @@ func (a *app) routes() http.Handler {
 		}
 		return nil, a.blink.confirm(strings.TrimSpace(q.Code))
 	}))
-	mux.HandleFunc("POST /api/blink/abmelden", a.json(func(r *http.Request) (any, error) { return nil, a.blink.logout() }))
+	mux.HandleFunc("POST /api/blink/abmelden", a.json(func(r *http.Request) (any, error) {
+		if err := a.push.abmelden(); err != nil {
+			return nil, err
+		}
+		return nil, a.blink.logout()
+	}))
 	mux.HandleFunc("GET /api/kameras", a.json(func(r *http.Request) (any, error) {
 		return a.blink.kameras(r.URL.Query().Get("frisch") == "1")
 	}))
+	mux.HandleFunc("GET /api/systeme", a.json(func(r *http.Request) (any, error) { return a.blink.systeme() }))
+	mux.HandleFunc("POST /api/systeme/scharf", a.json(func(r *http.Request) (any, error) { return nil, a.blink.schaerfe(r.Context(), true) }))
+	mux.HandleFunc("POST /api/systeme/unscharf", a.json(func(r *http.Request) (any, error) {
+		var q struct{ Pin string }
+		if err := lese(r, &q); err != nil {
+			return nil, err
+		}
+		if len(a.st.get().PinHash) > 0 { // Alarm abschalten ist so heikel wie Entriegeln
+			if err := a.st.checkPin(q.Pin); err != nil {
+				return nil, err
+			}
+		}
+		return nil, a.blink.schaerfe(r.Context(), false)
+	}))
+	mux.HandleFunc("GET /api/push", a.json(func(r *http.Request) (any, error) { return a.push.stand(), nil }))
+	mux.HandleFunc("POST /api/push/seite", a.json(func(r *http.Request) (any, error) {
+		if a.st.get().Blink == nil {
+			return nil, errAbgemeldet
+		}
+		return nil, browserOeffnen(a.push.beginn())
+	}))
+	mux.HandleFunc("POST /api/push/adresse", a.json(func(r *http.Request) (any, error) {
+		var q struct{ Adresse string }
+		if err := lese(r, &q); err != nil {
+			return nil, err
+		}
+		return nil, a.push.abschluss(q.Adresse)
+	}))
+	mux.HandleFunc("POST /api/push/trennen", a.json(func(r *http.Request) (any, error) { return nil, a.push.abmelden() }))
 	mux.HandleFunc("POST /api/kamera/bild", a.json(func(r *http.Request) (any, error) {
 		k, err := a.blink.kamera(r.URL.Query().Get("id"))
 		if err != nil {
@@ -337,7 +376,7 @@ func (a *app) handleAlive(w http.ResponseWriter, r *http.Request) {
 
 // bewegung zeigt eine erkannte Bewegung an: im offenen Fenster, sonst in einem neuen.
 func (a *app) bewegung(b Bewegung) {
-	if e := loadSettings(); (b.Klingel && !e.Klingel) || (!b.Klingel && !e.Bewegung) {
+	if e := loadSettings(); (b.Klingel && !e.Klingel) || (!b.Klingel && (!e.Bewegung || slices.Contains(e.Stumm, b.ID))) {
 		return
 	}
 	a.mu.Lock()

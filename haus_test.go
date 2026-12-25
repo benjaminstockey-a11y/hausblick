@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -259,12 +262,161 @@ func TestBewegung(t *testing.T) {
 	p.a.blink.camsAt = time.Time{}
 	runde()
 	f.mu.Lock()
-	f.Clips = []any{map[string]any{"id": "7", "camera_name": "Haustür", "created_at": time.Now().UTC().Format(time.RFC3339), "size": "9"}}
+	f.Clips = []any{map[string]any{"id": "7", "camera_name": "Flur", "created_at": time.Now().UTC().Format(time.RFC3339), "size": "9"}}
 	f.mu.Unlock()
-	if runde() != 1 || got[0].ID != "doorbell-4" {
+	if runde() != 1 || got[0].ID != "mini-3" {
 		t.Fatalf("USB-Aufnahme nicht erkannt: %v", got)
 	}
 	if e := loadSettings(); !e.Bewegung || e.Hintergrund {
 		t.Fatal("Grundeinstellung")
+	}
+}
+
+func warteBis(t *testing.T, was string, f func() bool) {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		if f() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("Zeitüberschreitung: " + was)
+}
+
+// Prüfwert aus der unabhängigen Bibliothek http_ece.
+func TestPushEntschluesselung(t *testing.T) {
+	var v struct {
+		Priv, Auth               []byte
+		Salt, DH, Kurz, KurzText string
+		Lang                     []byte
+	}
+	b, err := os.ReadFile("testdata/webpush.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.Unmarshal(b, &v)
+	reg := &PushReg{Priv: v.Priv, Auth: v.Auth}
+	kurz, _ := base64.StdEncoding.DecodeString(v.Kurz)
+	k, err := entschluessle(kurz, "dh="+v.DH+"; p256ecdsa=abc", "salt="+v.Salt, reg)
+	if err != nil || string(k) != v.KurzText {
+		t.Fatalf("%q %v", k, err)
+	}
+	m := map[string]any{}
+	flach(k, m, 0)
+	if m["event_type"] != "button_press" || fmt.Sprint(m["camera"]) != "4" {
+		t.Fatalf("%v", m)
+	}
+	if l, err := entschluessle(v.Lang, "dh="+v.DH, "salt="+v.Salt, reg); err != nil || string(l) != strings.Repeat("x", 9000) {
+		t.Fatal("mehrere Blöcke", err)
+	}
+	kurz[5] ^= 1
+	if _, err := entschluessle(kurz, "dh="+v.DH, "salt="+v.Salt, reg); err == nil {
+		t.Fatal("veränderte Nachricht angenommen")
+	}
+}
+
+func TestPushKlingeln(t *testing.T) {
+	f, p := start(t)
+	p.anmelden()
+	var mu sync.Mutex
+	var got []Bewegung
+	n := func() int { mu.Lock(); defer mu.Unlock(); return len(got) }
+	p.a.waechter.melden = func(b Bewegung) { mu.Lock(); got = append(got, b); mu.Unlock() }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go p.a.push.lauf(ctx, func() bool { return true })
+
+	hole := func() string {
+		r, _ := http.Get(p.a.push.beginn())
+		b, _ := io.ReadAll(r.Body)
+		return string(b)
+	}
+	alt := hole()
+	adr := hole()
+	for _, x := range []string{"quatsch", alt, strings.Replace(adr, "applinks", "boese", 1), strings.Replace(adr, "https", "http", 1)} {
+		if ok, _, _ := p.ruf("POST", "/api/push/adresse", map[string]string{"adresse": x}); ok {
+			t.Fatalf("falsche Adresse angenommen: %s", x)
+		}
+	}
+	p.muss("POST", "/api/push/adresse", map[string]string{"adresse": " " + adr + "\n"})
+	warteBis(t, "Verbindung", p.a.push.istVerbunden)
+	f.mu.Lock()
+	notify, login := f.Notify, pbLese(f.Logins[0])
+	f.mu.Unlock()
+	if notify != "FCM1" || login.text(3) != "5123456789012345678" || login.text(5) != "17123456789012345678" || login.text(2) != "mcs.android.com" {
+		t.Fatalf("Registrierung: %q %q", notify, login.text(3))
+	}
+	f.klingelPush("button_press", "m1", 4, time.Now())
+	warteBis(t, "Klingeln", func() bool { return n() == 1 })
+	if !got[0].Klingel || got[0].ID != "doorbell-4" {
+		t.Fatalf("%+v", got[0])
+	}
+	f.klingelPush("button_press", "m1", 4, time.Now())                 // dieselbe Nachricht
+	f.klingelPush("pir", "m2", 4, time.Now())                          // Bewegung zum Klingeln
+	f.klingelPush("button_press", "m3", 4, time.Now().Add(-time.Hour)) // nachgereicht
+	f.klingelPush("battery_low", "m4", 1, time.Now())
+	f.klingelPush("pir", "m5", 1, time.Now())
+	warteBis(t, "Bewegung", func() bool { return n() == 2 })
+	if got[1].Klingel || got[1].ID != "default-1" {
+		t.Fatalf("%+v", got[1])
+	}
+	// Die Abfrage findet dieselbe Aufnahme noch einmal: keine zweite Meldung
+	p.a.waechter.runde(ctx)
+	f.clip(4, "Haustür", "button_press", 2*time.Second)
+	p.a.waechter.runde(ctx)
+	if n() != 2 {
+		t.Fatalf("doppelt gemeldet: %+v", got)
+	}
+	// Verbindung bricht ab → neu verbinden ohne neue Registrierung, gelesene Nachrichten mitteilen
+	f.mu.Lock()
+	f.mcsC.Close()
+	f.mu.Unlock()
+	warteBis(t, "Abbruch", func() bool { return !p.a.push.istVerbunden() })
+	p.a.push.wecker <- struct{}{}
+	warteBis(t, "Wiederverbindung", p.a.push.istVerbunden)
+	f.mu.Lock()
+	ids := len(pbLese(f.Logins[1])[10])
+	f.mu.Unlock()
+	if ids != 5 {
+		t.Fatalf("gelesene Nachrichten: %d", ids)
+	}
+	log, _ := os.ReadFile(logPath())
+	for _, s := range []string{"FCM1", "PA", "pcode", "5123456789012345678"} {
+		if bytes.Contains(log, []byte(s)) {
+			t.Fatalf("%q im Protokoll", s)
+		}
+	}
+	p.muss("POST", "/api/push/trennen", map[string]string{})
+	f.mu.Lock()
+	ab := f.PushAb
+	f.mu.Unlock()
+	if ab != 1 || p.a.st.get().Push != nil || p.a.push.istVerbunden() {
+		t.Fatal("nicht abgemeldet")
+	}
+}
+
+func TestScharfUndStumm(t *testing.T) {
+	f, p := start(t)
+	p.anmelden()
+	p.muss("POST", "/api/systeme/unscharf", map[string]string{})
+	p.a.blink.camsAt = time.Time{}
+	if n, _ := p.a.blink.systeme(); len(n) != 1 || n[0].Scharf {
+		t.Fatalf("%+v", n)
+	}
+	p.muss("POST", "/api/systeme/scharf", map[string]string{})
+	p.muss("POST", "/api/tuer/verbinden", map[string]string{"token": "tok", "secret": "geheim", "pin": "4711"})
+	if ok, _, _ := p.ruf("POST", "/api/systeme/unscharf", map[string]string{"pin": "0000"}); ok || f.Unscharf {
+		t.Fatal("ohne richtige PIN unscharf geschaltet")
+	}
+	e := loadSettings()
+	e.Stumm = []string{"default-1"}
+	saveSettings(e)
+	h := make(chan Bewegung, 5)
+	p.a.hoerer[h] = true
+	p.a.bewegung(Bewegung{ID: "default-1"})
+	p.a.bewegung(Bewegung{ID: "default-1", Klingel: true})
+	p.a.bewegung(Bewegung{ID: "default-2"})
+	if len(h) != 2 {
+		t.Fatalf("stumme Kamera: %d Meldungen", len(h))
 	}
 }

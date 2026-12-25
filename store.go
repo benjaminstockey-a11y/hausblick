@@ -19,6 +19,7 @@ import (
 type Geheim struct {
 	Blink      *BlinkTokens `json:"blink,omitempty"`
 	HardwareID string       `json:"hardwareId,omitempty"`
+	Push       *PushDaten   `json:"push,omitempty"`
 	SBToken    string       `json:"sbToken,omitempty"`
 	SBSecret   string       `json:"sbSecret,omitempty"`
 	PinSalt    []byte       `json:"pinSalt,omitempty"`
@@ -134,19 +135,24 @@ func (s *Store) checkPin(pin string) error {
 /* ---------- Einstellungen (nicht geheim) ---------- */
 
 type Einstellungen struct {
-	AutoUpdate  bool `json:"autoUpdate"`
-	Bewegung    bool `json:"bewegung"`    // Livebild bei Bewegung öffnen
-	Klingel     bool `json:"klingel"`     // Livebild und Entriegeln beim Klingeln zeigen
-	Hintergrund bool `json:"hintergrund"` // ohne Fenster weiterlaufen und mit Windows starten
+	AutoUpdate  bool     `json:"autoUpdate"`
+	Bewegung    bool     `json:"bewegung"`    // Livebild bei Bewegung öffnen
+	Klingel     bool     `json:"klingel"`     // Livebild und Entriegeln beim Klingeln zeigen
+	Stumm       []string `json:"stumm"`       // Kameras, die keinen Bewegungsalarm auslösen
+	Tuersensor  bool     `json:"tuersensor"`  // Offen/Geschlossen des Schlosses auswerten
+	Hintergrund bool     `json:"hintergrund"` // ohne Fenster weiterlaufen und mit Windows starten
 }
 
 func (e Einstellungen) wacht() bool { return e.Bewegung || e.Klingel }
 
 func settingsPath() string { return filepath.Join(dataDir(), "einstellungen.json") }
 func loadSettings() Einstellungen {
-	e := Einstellungen{AutoUpdate: true, Bewegung: true, Klingel: true}
+	e := Einstellungen{AutoUpdate: true, Bewegung: true, Klingel: true, Tuersensor: true}
 	if b, err := os.ReadFile(settingsPath()); err == nil {
 		_ = json.Unmarshal(b, &e)
+	}
+	if e.Stumm == nil {
+		e.Stumm = []string{}
 	}
 	return e
 }

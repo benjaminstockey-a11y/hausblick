@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	taktCloud = 15 * time.Second
-	taktLokal = 20 * time.Second
+	taktCloud = 30 * time.Second // ohne Push; Blink sperrt Konten, die zu oft abfragen
+	taktPush  = time.Minute      // mit Push ist die Abfrage nur noch Reserve
+	taktLokal = time.Minute
 )
 
 const frisch = 2 * time.Minute // ältere Aufnahmen (z. B. nach dem Aufwachen des Laptops) lösen nichts mehr aus
@@ -31,6 +32,8 @@ type Bewegung struct {
 }
 
 type Waechter struct {
+	push      func() bool          // Push-Verbindung steht
+	ereignis  map[string]time.Time // zuletzt gemeldet je Kamera, "k" davor = Klingeln
 	b         *Blink
 	mu        sync.Mutex
 	gesehen   map[string]time.Time
@@ -43,7 +46,7 @@ type Waechter struct {
 }
 
 func newWaechter(b *Blink, melden func(Bewegung)) *Waechter {
-	return &Waechter{b: b, melden: melden, gesehen: map[string]time.Time{}, quelleDa: map[string]bool{}, liveZeit: map[string][2]time.Time{}}
+	return &Waechter{b: b, push: func() bool { return false }, ereignis: map[string]time.Time{}, melden: melden, gesehen: map[string]time.Time{}, quelleDa: map[string]bool{}, liveZeit: map[string][2]time.Time{}}
 }
 
 func (w *Waechter) live(id string, beginn, ende time.Time) {
@@ -53,9 +56,11 @@ func (w *Waechter) live(id string, beginn, ende time.Time) {
 }
 
 func (w *Waechter) lauf(ctx context.Context, an func() bool) {
-	t := time.NewTicker(taktCloud)
-	defer t.Stop()
 	for {
+		takt := taktCloud
+		if w.push() {
+			takt = taktPush
+		}
 		if an() && time.Now().After(w.pause) {
 			w.runde(ctx)
 		} else if !an() { // nach dem Einschalten wieder mit frischem Ausgangsstand beginnen
@@ -64,7 +69,7 @@ func (w *Waechter) lauf(ctx context.Context, an func() bool) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(takt):
 		}
 	}
 }
@@ -231,6 +236,69 @@ func (w *Waechter) pruefe(key, quelle string, k Kamera, zeit time.Time, laenge t
 	if klingel {
 		was = "Klingeln"
 	}
+	if !w.neu(k.ID, zeit, klingel) {
+		return
+	}
 	logf("%s: Modell %s, Quelle %s, gemeldet %.0f s nach Beginn", was, k.Typ, quelle, time.Since(zeit).Seconds())
 	w.melden(Bewegung{k.ID, k.Name, zeit, klingel})
+}
+
+// neu verhindert, dass dasselbe Ereignis zweimal kommt (Push und Abfrage) und dass die Bewegung,
+// die zum Klingeln gehört, die Klingel-Anzeige überschreibt.
+func (w *Waechter) neu(id string, zeit time.Time, klingel bool) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	nah := func(k string, d time.Duration) bool {
+		l, da := w.ereignis[k]
+		return da && zeit.Sub(l).Abs() < d
+	}
+	if klingel {
+		if nah("k"+id, 20*time.Second) {
+			return false
+		}
+		w.ereignis["k"+id] = zeit
+		return true
+	}
+	if nah(id, 30*time.Second) || nah("k"+id, time.Minute) {
+		return false
+	}
+	w.ereignis[id] = zeit
+	return true
+}
+
+// vonPush ordnet eine Push-Nachricht einer Kamera zu und meldet sie.
+func (w *Waechter) vonPush(kamera, netz, name string, zeit time.Time, klingel bool) {
+	if time.Since(zeit) > frisch {
+		return // nachgereichte alte Nachricht
+	}
+	cams, err := w.b.kameras(false)
+	if err != nil {
+		logf("Push ohne Kameraliste: %v", err)
+		return
+	}
+	var treffer *Kamera
+	for i, k := range cams {
+		if netz != "" && netz != fmt.Sprint(k.Netz) {
+			continue
+		}
+		if (kamera != "" && kamera == fmt.Sprint(k.rawID) && (!klingel || k.Art == "doorbell")) || (kamera == "" && name != "" && name == k.Name) {
+			treffer = &cams[i]
+			break
+		}
+	}
+	if treffer == nil {
+		logf("Push: Kamera nicht zugeordnet")
+		return
+	}
+	w.mu.Lock()
+	l, hatte := w.liveZeit[treffer.ID]
+	w.mu.Unlock()
+	if !klingel && hatte && zeit.After(l[0].Add(-5*time.Second)) && (l[1].IsZero() || zeit.Before(l[1].Add(10*time.Second))) {
+		return
+	}
+	if !w.neu(treffer.ID, zeit, klingel) {
+		return
+	}
+	logf("Push gemeldet: Modell %s, Klingeln %v, %.0f s nach dem Ereignis", treffer.Typ, klingel, time.Since(zeit).Seconds())
+	w.melden(Bewegung{treffer.ID, treffer.Name, zeit, klingel})
 }

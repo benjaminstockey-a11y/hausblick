@@ -34,6 +34,9 @@ h1{font-size:17px;display:flex;align-items:center;gap:10px}
 #alarm[aria-pressed=true]{color:var(--text)}
 #alarm[aria-pressed=true] svg{color:var(--gut)}
 #alarm.unscharf[aria-pressed=true] svg{color:var(--achtung)}
+#scharf.an{color:var(--text)}
+#scharf.an svg{color:var(--gut)}
+#scharf.teils svg{color:var(--achtung)}
 .dreht svg{animation:drehen 1s linear infinite}
 @keyframes drehen{to{transform:rotate(360deg)}}
 
@@ -90,6 +93,8 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 336px}
 .zustand::before{content:"";width:11px;height:11px;border-radius:50%;background:var(--leise);flex:none}
 .zu .zustand::before{background:var(--gut)}
 .offen .zustand::before,.falle .zustand::before{background:var(--achtung)}
+#tuer.widerspruch .zustand::before{background:var(--achtung)}
+.warnung{border:1px solid var(--achtung);border-radius:6px;padding:10px 14px}
 .klemmt .zustand::before{background:var(--rot)}
 #angaben{display:grid;grid-template-columns:auto 1fr;border-top:1px solid var(--linie)}
 #angaben:empty{display:none}
@@ -126,6 +131,9 @@ dialog h3{font-size:15px}
 dialog .hinweis:empty,dialog .fehler:empty{display:none}
 dialog>form{margin:20px 0 16px}
 .zeile{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:38px}
+.unterpunkt{padding-left:16px}
+dialog ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+dialog>.hinweis,dialog>ol,dialog>.reihe{margin-top:18px}
 .reihe{display:flex;gap:8px;flex-wrap:wrap}
 .haken{flex-direction:row-reverse;justify-content:space-between;align-items:center;gap:20px;min-height:32px;cursor:pointer}
 .haken input{appearance:none;flex:none;width:40px;height:22px;margin:0;border-radius:11px;background:var(--hoeher);position:relative;cursor:pointer;transition:background-color .15s}

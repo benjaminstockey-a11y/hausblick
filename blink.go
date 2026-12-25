@@ -66,9 +66,16 @@ type Blink struct {
 	camMu   sync.Mutex
 	cams    []Kamera
 	module  []syncModul
+	netze   []Netz
 	camsAt  time.Time
 	loginMu sync.Mutex
 	pend    *pending
+}
+
+type Netz struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Scharf bool   `json:"scharf"`
 }
 
 type syncModul struct{ ID, Netz int64 }
@@ -431,6 +438,7 @@ func (b *Blink) kameras(frisch bool) ([]Kamera, error) {
 		Cameras, Owls, Doorbells []rohKamera
 		Networks                 []struct {
 			ID    int64
+			Name  string
 			Armed bool
 		}
 		Module []struct {
@@ -445,7 +453,9 @@ func (b *Blink) kameras(frisch bool) ([]Kamera, error) {
 		return nil, errors.New("Die Kameraliste von Blink ist nicht lesbar.")
 	}
 	scharf := map[int64]bool{}
+	b.netze = []Netz{}
 	for _, n := range h.Networks {
+		b.netze = append(b.netze, Netz{n.ID, n.Name, n.Armed})
 		scharf[n.ID] = n.Armed
 	}
 	b.module = nil
@@ -565,4 +575,63 @@ func (b *Blink) snap(ctx context.Context, k Kamera) error {
 		return errors.New("Blink hat keinen Auftrag für ein neues Bild angelegt.")
 	}
 	return errors.New("Die Kamera antwortet nicht.")
+}
+
+func (b *Blink) systeme() ([]Netz, error) {
+	if _, err := b.kameras(false); err != nil {
+		return nil, err
+	}
+	b.camMu.Lock()
+	defer b.camMu.Unlock()
+	return b.netze, nil
+}
+
+// schaerfe schaltet alle Blink-Systeme des Kontos scharf oder unscharf und wartet auf die Bestätigung.
+func (b *Blink) schaerfe(ctx context.Context, an bool) error {
+	netze, err := b.systeme()
+	if err != nil {
+		return err
+	}
+	was := "disarm"
+	if an {
+		was = "arm"
+	}
+	for _, n := range netze {
+		if n.Scharf == an {
+			continue
+		}
+		body, code, err := b.call(ctx, "POST", fmt.Sprintf("/api/v1/accounts/{acc}/networks/%d/state/%s", n.ID, was), nil)
+		if err != nil {
+			return err
+		}
+		if code >= 300 {
+			return blinkMeldung(body, code)
+		}
+		logf("Blink-System: %s", was)
+		var c struct {
+			ID int64 `json:"id"`
+		}
+		_ = json.Unmarshal(body, &c)
+		fertig := c.ID == 0
+		for i := 0; !fertig && i < 20; i++ {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+			if body, _, err = b.call(ctx, "GET", fmt.Sprintf("/network/%d/command/%d", n.ID, c.ID), nil); err != nil {
+				return err
+			}
+			var s struct{ Complete bool }
+			_ = json.Unmarshal(body, &s)
+			fertig = s.Complete
+		}
+		if !fertig {
+			return errors.New("Blink bestätigt das Umschalten nicht. Prüfe den Zustand in der Blink-App.")
+		}
+	}
+	b.camMu.Lock()
+	b.camsAt = time.Time{}
+	b.camMu.Unlock()
+	return nil
 }

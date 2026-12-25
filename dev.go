@@ -5,7 +5,10 @@ package main
 // Nachgestellte Dienste (Blink, SwitchBot, GitHub) zum Testen ohne echte Kameras. Nie in der fertigen exe.
 
 import (
+	"bufio"
+	"crypto/ecdh"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
@@ -42,10 +45,17 @@ type Fake struct {
 	Clips      []any
 	Lokal      bool
 	Unscharf   bool
+	mcsC       net.Conn
+	empf       []byte
+	auth       []byte
+	Notify     string
+	PushAb     int
+	Logins     [][]byte
+	Tuer       string
 }
 
 func startFake() *Fake {
-	f := &Fake{Lock: "lock", ExeInhalt: []byte("MZtest"), ExeVersion: "9.0.0"}
+	f := &Fake{Lock: "lock", Tuer: "closed", ExeInhalt: []byte("MZtest"), ExeVersion: "9.0.0"}
 	s := sha256.Sum256(f.ExeInhalt)
 	f.ExeSumme = hex.EncodeToString(s[:])
 	mux := http.NewServeMux()
@@ -54,11 +64,19 @@ func startFake() *Fake {
 	cert := srv.TLS.Certificates[0]
 	srv.Close()
 	srv = httptest.NewServer(mux)
+	gcmBase, fisBase, regBase = srv.URL, srv.URL, srv.URL
 	oauthBase, restProd, sbBase, githubBase = srv.URL, srv.URL, srv.URL, srv.URL+"/"
 	restURL = func(string) string { return srv.URL }
 	j := func(w http.ResponseWriter, code int, v any) { w.WriteHeader(code); json.NewEncoder(w).Encode(v) }
 
 	mux.HandleFunc("GET /oauth/v2/authorize", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("client_id") == "android" {
+			f.mu.Lock()
+			f.Challenge = r.URL.Query().Get("code_challenge")
+			f.mu.Unlock()
+			fmt.Fprint(w, pushRedirect+"?code=pcode&state="+r.URL.Query().Get("state"))
+			return
+		}
 		if c := r.URL.Query().Get("code_challenge"); c != "" {
 			f.Challenge = c
 			http.SetCookie(w, &http.Cookie{Name: "sitz", Value: "1", Path: "/"})
@@ -93,6 +111,16 @@ func startFake() *Fake {
 	mux.HandleFunc("POST /oauth/token", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.FormValue("client_id") == "android" {
+			s := sha256.Sum256([]byte(r.FormValue("code_verifier")))
+			if r.FormValue("grant_type") == "refresh_token" && r.FormValue("refresh_token") != "PR" ||
+				r.FormValue("grant_type") == "authorization_code" && (r.FormValue("code") != "pcode" || b64.EncodeToString(s[:]) != f.Challenge) {
+				w.WriteHeader(400)
+				return
+			}
+			j(w, 200, map[string]any{"access_token": "PA", "refresh_token": "PR", "expires_in": 3600})
+			return
+		}
 		switch r.FormValue("grant_type") {
 		case "authorization_code":
 			s := sha256.Sum256([]byte(r.FormValue("code_verifier")))
@@ -141,6 +169,74 @@ func startFake() *Fake {
 			"owls":      []any{map[string]any{"id": 3, "name": "Flur", "network_id": 5, "type": "owl", "status": "online", "thumbnail": "/media/t3?ts=1&ext=", "serial": "G8T1000000000003"}},
 			"doorbells": []any{map[string]any{"id": 4, "name": "Haustür", "network_id": 5, "type": "lotus", "status": "offline", "battery": "ok", "thumbnail": nil, "serial": "G8T1000000000004"}}})
 	}))
+	pa := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer PA" {
+				w.WriteHeader(401)
+				return
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET /api/v2/users/info", pa(func(w http.ResponseWriter, r *http.Request) {
+		j(w, 200, map[string]any{"account_id": 77, "client_id": 4242})
+	}))
+	mux.HandleFunc("POST /clients/4242/update", pa(func(w http.ResponseWriter, r *http.Request) {
+		var q map[string]string
+		json.NewDecoder(r.Body).Decode(&q)
+		f.mu.Lock()
+		f.Notify = q["notification_key"]
+		f.mu.Unlock()
+		j(w, 200, map[string]any{})
+	}))
+	mux.HandleFunc("POST /api/v4/account/77/client/4242/logout", pa(func(w http.ResponseWriter, r *http.Request) { f.mu.Lock(); f.PushAb++; f.mu.Unlock() }))
+	mux.HandleFunc("POST /checkin", func(w http.ResponseWriter, r *http.Request) {
+		le := func(n int, v uint64) []byte {
+			return binary.LittleEndian.AppendUint64(binary.AppendUvarint(nil, uint64(n)<<3|1), v)
+		}
+		w.Write(cat(pbInt(1, 1), le(7, 5123456789012345678), le(8, 17123456789012345678)))
+	})
+	mux.HandleFunc("POST /c2dm/register3", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "AidLogin 5123456789012345678:17123456789012345678" {
+			fmt.Fprint(w, "Error=AUTHENTICATION_FAILED")
+			return
+		}
+		fmt.Fprint(w, "token=gcm:tok=en")
+	})
+	mux.HandleFunc("POST /v1/projects/blink-6c1ea/installations", func(w http.ResponseWriter, r *http.Request) {
+		j(w, 200, map[string]any{"authToken": map[string]any{"token": "IT", "expiresIn": "604800s"}})
+	})
+	mux.HandleFunc("POST /v1/projects/blink-6c1ea/registrations", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Web struct{ Auth, P256dh, Endpoint string }
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		if r.Header.Get("x-goog-firebase-installations-auth") != "IT" || !strings.HasSuffix(q.Web.Endpoint, "/gcm:tok=en") {
+			w.WriteHeader(401)
+			return
+		}
+		f.mu.Lock()
+		f.auth, _ = b64.DecodeString(q.Web.Auth)
+		f.empf, _ = b64.DecodeString(q.Web.P256dh)
+		f.mu.Unlock()
+		j(w, 200, map[string]any{"token": "FCM1"})
+	})
+	umschalten := func(aus bool) http.HandlerFunc {
+		return auth(func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			f.Unscharf = aus
+			f.mu.Unlock()
+			j(w, 200, map[string]any{"id": 901, "network_id": 5})
+		})
+	}
+	mux.HandleFunc("POST /api/v1/accounts/77/networks/5/state/arm", umschalten(false))
+	mux.HandleFunc("POST /api/v1/accounts/77/networks/5/state/disarm", umschalten(true))
+	mux.HandleFunc("POST /test/tueroffen", func(w http.ResponseWriter, r *http.Request) { f.mu.Lock(); f.Tuer = "open"; f.mu.Unlock() })
+	mux.HandleFunc("POST /test/push", func(w http.ResponseWriter, r *http.Request) {
+		if !f.klingelPush("button_press", "p"+fmt.Sprint(time.Now().UnixNano()), 4, time.Now()) {
+			w.WriteHeader(500)
+		}
+	})
 	bild := func(n string) http.HandlerFunc {
 		return auth(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := os.ReadFile(os.Getenv("HAUSBLICK_TEST") + "/" + n + ".jpg")
@@ -208,7 +304,7 @@ func startFake() *Fake {
 	mux.HandleFunc("GET /v1.1/devices/L1/status", sb(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		j(w, 200, map[string]any{"statusCode": 100, "body": map[string]any{"lockState": f.Lock, "doorState": "closed", "battery": 82}})
+		j(w, 200, map[string]any{"statusCode": 100, "body": map[string]any{"lockState": f.Lock, "doorState": f.Tuer, "battery": 82}})
 	}))
 	mux.HandleFunc("POST /v1.1/devices/L1/commands", sb(func(w http.ResponseWriter, r *http.Request) {
 		var q struct{ Command string }
@@ -233,6 +329,20 @@ func startFake() *Fake {
 		panic(err)
 	}
 	f.immi = ln.Addr().String()
+	ml, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	if err != nil {
+		panic(err)
+	}
+	mcsAddr, mcsTLS = ml.Addr().String(), &tls.Config{InsecureSkipVerify: true}
+	go func() {
+		for {
+			c, err := ml.Accept()
+			if err != nil {
+				return
+			}
+			go f.serveMCS(c)
+		}
+	}()
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -249,6 +359,48 @@ func (f *Fake) clip(id int, name, quelle string, alter time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Media = append(f.Media, map[string]any{"id": 1000 + len(f.Media), "created_at": time.Now().Add(-alter).UTC().Format(time.RFC3339), "device_id": id, "device_name": name, "network_id": 5, "source": quelle, "clip_length": 5})
+}
+
+func (f *Fake) serveMCS(c net.Conn) {
+	r := bufio.NewReader(c)
+	if v, _ := r.ReadByte(); v != 41 {
+		c.Close()
+		return
+	}
+	for {
+		tag, b, err := leseMCS(r)
+		if err != nil {
+			return
+		}
+		if tag == 2 {
+			f.mu.Lock()
+			f.Logins = append(f.Logins, b)
+			f.mcsC = c
+			f.mu.Unlock()
+			c.Write([]byte{41})
+			(&mcs{c: c}).sende(3, pbText(1, "ok"))
+		}
+	}
+}
+
+// klingelPush schickt eine verschlüsselte Nachricht so, wie sie über Firebase ankommt.
+func (f *Fake) klingelPush(art, id string, kamera int, zeit time.Time) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mcsC == nil || f.empf == nil {
+		return false
+	}
+	innen, _ := json.Marshal(map[string]any{"event_type": art, "category": "media", "camera": kamera, "network": 5, "created_at": zeit.UTC().Format(time.RFC3339)})
+	text, _ := json.Marshal(map[string]any{"data": map[string]any{"payload": string(innen)}, "from": "351117235468"})
+	pub, _ := ecdh.P256().NewPublicKey(f.empf)
+	priv, _ := ecdh.P256().GenerateKey(rand.Reader)
+	g, _ := priv.ECDH(pub)
+	salt := zufall(16)
+	a, nonce, _ := webpushSchluessel(g, f.auth, salt, f.empf, priv.PublicKey().Bytes())
+	roh := a.Seal(nil, nonce, append([]byte{0, 0}, text...), nil)
+	app := func(k, v string) []byte { return pbBytes(7, cat(pbText(1, k), pbText(2, v))) }
+	return (&mcs{c: f.mcsC}).sende(8, cat(pbText(9, id), app("crypto-key", "dh="+b64.EncodeToString(priv.PublicKey().Bytes())),
+		app("encryption", "salt="+b64.EncodeToString(salt)), pbInt(18, uint64(zeit.UnixMilli())), pbBytes(21, roh))) == nil
 }
 
 func (f *Fake) serveImmi(c net.Conn) {
@@ -302,6 +454,6 @@ func devStart() {
 	if os.Getenv("HAUSBLICK_ECHT") == "" {
 		startFake()
 		fmt.Println(oauthBase)
-		taktCloud = time.Second
+		taktCloud, taktPush = time.Second, 5*time.Second
 	}
 }
