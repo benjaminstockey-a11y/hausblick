@@ -352,12 +352,12 @@ let fingerLauf = null;
 async function mitFinger(kachel) {
   if (fingerLauf || tuerArbeitet || !stand.finger || zuletzt === 'offen') return;
   const steuerung = new AbortController();
-  const lauf = fingerLauf = {kachel, abbrechen: () => steuerung.abort()};
+  const lauf = fingerLauf = {kachel, abbrechen: () => { lauf.bildWeg = true; steuerung.abort(); }};
   $('#tfehler').textContent = '';
   $('#tasten').replaceChildren(kachel ? el('p.ruf', {role: 'status'}, 'Es klingelt. Sieh nach, wer da ist, und leg den Finger auf, um zu entriegeln.') : el('p.hinweis', {role: 'status'}, 'Leg den Finger auf den Leser.'),
     el('button.neben', {onclick: () => { steuerung.abort(); pinFrage(); }}, 'Stattdessen PIN'), el('button.still', {onclick: () => { steuerung.abort(); tasten(zuletzt); }}, 'Abbrechen'));
   try { await tuerBefehl('entriegeln', null, steuerung.signal); }
-  catch (f) { if (f.name !== 'AbortError') { pinFrage(); $('#tfehler').textContent = f.message; } }
+  catch (f) { if (lauf.bildWeg) tasten(zuletzt); else if (f.name !== 'AbortError') { pinFrage(); $('#tfehler').textContent = f.message; } }
   finally { if (fingerLauf === lauf) fingerLauf = null; }
 }
 async function fingerBeimKlingeln(kachel) {
