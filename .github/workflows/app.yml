@@ -37,11 +37,13 @@ jobs:
           keytool -genkeypair -keystore test.jks -storepass testtest -alias t -keyalg RSA -keysize 2048 -validity 30 -dname CN=Test 2>/dev/null
           "$(ls -d "$ANDROID_HOME"/build-tools/3[4-6]* | sort -V | tail -1)/apksigner" sign --ks test.jks --ks-pass pass:testtest test.apk
           ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=15:d=40 -f lavfi -i sine=f=300:d=40 -c:v libx264 -preset ultrafast -b:v 800k -g 30 -pix_fmt yuv420p -c:a aac -ar 16000 -ac 1 -f mpegts live.ts
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          yes | sdkmanager "emulator" "system-images;android-35;google_apis;x86_64" >/dev/null
+          (yes || true) | sdkmanager "emulator" "system-images;android-35;google_apis;x86_64" >/dev/null
           echo no | avdmanager create avd -n t -k "system-images;android-35;google_apis;x86_64" -d pixel_7 >/dev/null
           emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >emu.log 2>&1 &
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 20; tail -20 emu.log; emulator -list-avds
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { cat emu.log; exit 1; }
           adb shell settings put global window_animation_scale 0
           sleep 15
           python3 handy/pruefen.py test.apk
