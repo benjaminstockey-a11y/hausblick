@@ -317,6 +317,7 @@ func TestPushEntschluesselung(t *testing.T) {
 
 func TestPushKlingeln(t *testing.T) {
 	f, p := start(t)
+	registrierPause = 10 * time.Millisecond
 	p.anmelden()
 	var mu sync.Mutex
 	var got []Bewegung

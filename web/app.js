@@ -444,13 +444,13 @@ function pushEinrichten() {
   dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'Schnelles Klingeln einrichten'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
     el('p.hinweis', null, 'Dafür meldest du HausBlick einmal zusätzlich bei Blink an. Deine Blink-App bekommt ihre Meldungen weiterhin.'),
     el('ol', null, el('li', null, 'Öffne die Blink-Seite und melde dich dort an. Blink schickt dir einen Code.'),
-      el('li', null, 'Am Ende steht dort „Unsupported Browser“. Das ist richtig so.'),
+      el('li', null, 'Am Ende steht dort „Nicht unterstützter Browser“. Das ist richtig so.'),
       el('li', null, 'Kopiere die ganze Adresse aus der Adresszeile und füge sie hier ein. Das muss innerhalb weniger Minuten passieren.')),
     el('div.reihe', null, el('button.neben', {onclick: async () => { fehler.textContent = ''; try { await ruf('push/seite', {}); } catch (f) { fehler.textContent = f.message; } }}, 'Blink-Seite öffnen')), fehler,
     formular([{name: 'adresse', text: 'Adresse aus dem Browser'}], 'Verbinden', async d => {
       await ruf('push/adresse', d);
       for (let i = 0; i < 40; i++) { stand.push = await ruf('push'); if (stand.push.verbunden) break; await warte(500); }
-      if (!stand.push.verbunden) throw new Error('Angemeldet, aber die Verbindung steht noch nicht. HausBlick versucht es weiter, sieh gleich in den Einstellungen nach.');
+      if (!stand.push.verbunden) throw new Error('Die Anmeldung hat geklappt, nur die Verbindung steht noch nicht. Melde dich nicht noch einmal an: HausBlick versucht es von selbst weiter. Den Stand siehst du in den Einstellungen.');
       dialog.close(); leiste('Schnelles Klingeln ist eingerichtet. Drück zum Test einmal auf die Klingel.');
     }, 'Verbindet …'),
     el('button.still', {onclick: einstellungen}, 'Zurück'));

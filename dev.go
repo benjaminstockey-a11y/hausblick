@@ -49,6 +49,7 @@ type Fake struct {
 	empf       []byte
 	auth       []byte
 	Notify     string
+	RegN       int
 	PushAb     int
 	Logins     [][]byte
 	Tuer       string
@@ -199,6 +200,14 @@ func startFake() *Fake {
 	mux.HandleFunc("POST /c2dm/register3", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "AidLogin 5123456789012345678:17123456789012345678" {
 			fmt.Fprint(w, "Error=AUTHENTICATION_FAILED")
+			return
+		}
+		f.mu.Lock()
+		f.RegN++
+		n := f.RegN
+		f.mu.Unlock()
+		if n <= 3 { // so verhält sich Google bei neuen Kennungen
+			fmt.Fprint(w, "Error=PHONE_REGISTRATION_ERROR")
 			return
 		}
 		fmt.Fprint(w, "token=gcm:tok=en")

@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,6 +171,9 @@ func (p *Push) abschluss(adresse string) error {
 		return errors.New("Du hast dich mit einem anderen Blink-Konto angemeldet als in HausBlick.")
 	}
 	d.Client = info.Client.String()
+	if p.st.get().Push != nil { // alte Sitzung bei Blink nicht liegen lassen
+		_ = p.abmelden()
+	}
 	if err := p.st.update(func(g *Geheim) { g.Push = d }); err != nil {
 		return errors.New("Die Anmeldung konnte nicht gespeichert werden.")
 	}
@@ -569,6 +573,11 @@ func (p *Push) google(ctx context.Context, u, art string, kopf map[string]string
 	return b, err
 }
 
+// nur der Fehlername, nie die ganze Antwort (sie könnte das Token enthalten)
+var googleGrund = regexp.MustCompile(`Error=[A-Za-z_]{1,40}`)
+
+var registrierPause = 1500 * time.Millisecond
+
 func (p *Push) registriere(ctx context.Context) (*PushReg, error) {
 	chrome := cat(pbInt(1, 1), pbText(2, "94.0.4606.51"), pbInt(3, 1))
 	geraet := cat(pbInt(2, 0), pbInt(9, 0), pbInt(12, 3), pbBytes(13, chrome))
@@ -583,15 +592,30 @@ func (p *Push) registriere(ctx context.Context) (*PushReg, error) {
 		return nil, errors.New("Google hat keine Gerätekennung vergeben")
 	}
 	aid := strconv.FormatUint(reg.Android, 10)
-	b, err = p.google(ctx, gcmBase+"/c2dm/register3", "application/x-www-form-urlencoded",
-		map[string]string{"Authorization": "AidLogin " + aid + ":" + strconv.FormatUint(reg.Security, 10)},
-		[]byte(neturl.Values{"app": {"org.chromium.linux"}, "X-subtype": {"wp:receiver.push.com#" + strings.ToLower(uuid4())}, "device": {aid}, "sender": {fcmSender}}.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	gcm, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "token=")
-	if !ok {
-		return nil, errors.New("Google hat kein Empfangs-Token vergeben")
+	anfrage := []byte(neturl.Values{"app": {"org.chromium.linux"}, "X-subtype": {"wp:receiver.push.com#" + strings.ToLower(uuid4())}, "device": {aid}, "sender": {fcmSender}}.Encode())
+	gcm := ""
+	for versuch := 1; gcm == ""; versuch++ {
+		b, err = p.google(ctx, gcmBase+"/c2dm/register3", "application/x-www-form-urlencoded",
+			map[string]string{"Authorization": "AidLogin " + aid + ":" + strconv.FormatUint(reg.Security, 10)}, anfrage)
+		if err != nil {
+			return nil, err
+		}
+		antwort := strings.TrimSpace(string(b))
+		if t, ok := strings.CutPrefix(antwort, "token="); ok && t != "" {
+			gcm = t
+			break
+		}
+		// Neue Kennungen lehnt Google anfangs oft ab (PHONE_REGISTRATION_ERROR): mit derselben Kennung nachfassen.
+		grund := googleGrund.FindString(antwort)
+		logf("Google-Registrierung, Versuch %d: %s", versuch, grund)
+		if versuch >= 10 {
+			return nil, fmt.Errorf("Google hat kein Empfangs-Token vergeben (%s)", grund)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(registrierPause):
+		}
 	}
 	fid := zufall(17)
 	fid[0] = 0x70 | fid[0]&0x0f
