@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths: ["handy/**", ".github/workflows/app.yml"]
 permissions:
-  contents: read
+  contents: write
 jobs:
   app:
     runs-on: ubuntu-latest
@@ -23,10 +23,6 @@ jobs:
         run: |
           bash handy/bauen.sh "${{ github.repository_owner }}" "${{ github.event.repository.name }}" app-unsigniert.apk
           sha256sum app-unsigniert.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-unsigniert
-          path: app-unsigniert.apk
       - name: Im simulierten Handy durchspielen
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -47,3 +43,9 @@ jobs:
           adb shell settings put global window_animation_scale 0
           sleep 15
           python3 handy/pruefen.py test.apk
+      - name: Geprüften Rohbau zum Signieren bereitlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-rohbau >/dev/null 2>&1 || gh release create app-rohbau --prerelease --title "Rohbau der Handy-App" --notes "Unsigniert und nicht installierbar. Die fertige App liegt unter „Handy-App“."
+          gh release upload app-rohbau app-unsigniert.apk --clobber
