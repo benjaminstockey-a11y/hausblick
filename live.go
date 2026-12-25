@@ -96,8 +96,14 @@ func (b *Blink) startLive(k Kamera) (*Live, error) {
 	}
 	// Die Übertragungsserver zeigen kein öffentlich prüfbares Zertifikat; auch blinkpy prüft es nicht.
 	// Die Adresse selbst kommt über die geprüfte Verbindung zu Blink.
-	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 12 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true, ServerName: u.Hostname()}}
-	l.conn, err = d.DialContext(ctx, "tcp", host)
+	roh, err := waehle(ctx, "tcp", host)
+	if err == nil {
+		c := tls.Client(roh, &tls.Config{InsecureSkipVerify: true, ServerName: u.Hostname()})
+		l.conn = c
+		h, cancel := context.WithTimeout(ctx, 12*time.Second)
+		err = c.HandshakeContext(h)
+		cancel()
+	}
 	if err == nil {
 		_, err = l.conn.Write(immiKopf(k.Serial, u, token))
 	}

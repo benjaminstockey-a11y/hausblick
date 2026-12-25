@@ -181,3 +181,5 @@ func logf(f string, a ...any) {
 	defer fh.Close()
 	fmt.Fprintf(fh, "%s  %s\r\n", time.Now().Format("02.01.2006 15:04:05"), fmt.Sprintf(f, a...))
 }
+
+func gleich(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }

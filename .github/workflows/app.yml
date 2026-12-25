@@ -1,0 +1,47 @@
+# Baut die Handy-App und spielt sie im simulierten Handy durch. Signiert und veröffentlicht wird sie nicht hier:
+# Der Signaturschlüssel liegt nicht auf GitHub.
+name: Handy-App
+on:
+  push:
+    branches: [main]
+    paths: ["handy/**", ".github/workflows/app.yml"]
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Testen
+        run: go test -tags dev .
+      - name: App bauen
+        run: |
+          bash handy/bauen.sh "${{ github.repository_owner }}" "${{ github.event.repository.name }}" app-unsigniert.apk
+          sha256sum app-unsigniert.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-unsigniert
+          path: app-unsigniert.apk
+      - name: Im simulierten Handy durchspielen
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg imagemagick >/dev/null
+          pip install -q playwright
+          bash handy/bauen.sh o r test.apk test
+          keytool -genkeypair -keystore test.jks -storepass testtest -alias t -keyalg RSA -keysize 2048 -validity 30 -dname CN=Test 2>/dev/null
+          "$(ls -d "$ANDROID_HOME"/build-tools/3[4-6]* | sort -V | tail -1)/apksigner" sign --ks test.jks --ks-pass pass:testtest test.apk
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=15:d=40 -f lavfi -i sine=f=300:d=40 -c:v libx264 -preset ultrafast -b:v 800k -g 30 -pix_fmt yuv420p -c:a aac -ar 16000 -ac 1 -f mpegts live.ts
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager "emulator" "system-images;android-35;google_apis;x86_64" >/dev/null
+          echo no | avdmanager create avd -n t -k "system-images;android-35;google_apis;x86_64" -d pixel_7 >/dev/null
+          emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >emu.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb shell settings put global window_animation_scale 0
+          sleep 15
+          python3 handy/pruefen.py test.apk

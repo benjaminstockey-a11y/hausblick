@@ -25,6 +25,10 @@ const (
 var Port = 0
 
 func main() {
+	if istHandy {
+		runHandy()
+		return
+	}
 	has := func(f string) bool {
 		for _, a := range os.Args[1:] {
 			if a == f {

@@ -1,2 +1,4 @@
 *.exe
 version.json
+app-*.apk
+test.apk

@@ -30,7 +30,11 @@ func fetchLatest() (*release, error) {
 	if RepoOwner == "" {
 		return nil, errors.New("Für dieses Programm ist noch keine Update-Quelle eingerichtet.")
 	}
-	b, err := hole(repoURL()+"releases/latest/download/version.json", 10*time.Second, 1<<20)
+	quelle := "releases/latest/download/version.json"
+	if istHandy {
+		quelle = "releases/download/app/app.json" // eigener Stand der Handy-App
+	}
+	b, err := hole(repoURL()+quelle, 10*time.Second, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -91,13 +95,20 @@ func ladeUpdate(rel *release) ([]byte, error) {
 	if !strings.EqualFold(hex.EncodeToString(sum[:]), rel.SHA256) {
 		return nil, errors.New("Die heruntergeladene Datei ist beschädigt. Das Update wurde nicht eingespielt.")
 	}
-	if !bytes.HasPrefix(b, []byte("MZ")) {
-		return nil, errors.New("Die heruntergeladene Datei ist kein Windows-Programm.")
+	kennung := "MZ"
+	if istHandy {
+		kennung = "PK"
+	}
+	if !bytes.HasPrefix(b, []byte(kennung)) {
+		return nil, errors.New("Die heruntergeladene Datei ist kein Programm.")
 	}
 	return b, nil
 }
 
 func (a *app) updateApply(r *http.Request) (any, error) {
+	if istHandy {
+		return a.handyUpdate()
+	}
 	rel, err := fetchLatest()
 	if err != nil {
 		return nil, err

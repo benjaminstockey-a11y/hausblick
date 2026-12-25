@@ -87,6 +87,7 @@ class Kachel {
   tonText() { const an = this.video?.muted === false; beschrifte(this.ton, an ? 'ton' : 'stumm', an ? 'Ton ausschalten' : 'Ton einschalten'); }
   modus(an) {
     this.e.classList.toggle('live', an);
+    document.querySelector('main').classList.toggle('mitLive', esLaeuftLive());
     this.start.hidden = an; this.neu.hidden = an; this.halt.hidden = !an;
     if (!an) this.ton.hidden = this.voll.hidden = true;
   }
@@ -102,7 +103,14 @@ class Kachel {
   frist() {
     clearTimeout(this.schluss);
     this.bleib.hidden = false;
-    this.schluss = setTimeout(() => { this.lauf++; this.aus(); this.pause((this.klingel ? 'Es hat um ' + this.zeit + ' Uhr geklingelt' : 'Bewegung um ' + this.zeit + ' Uhr') + '. Das Livebild wurde beendet, um die Batterie zu schonen.'); tuerZurueck(); }, this.klingel ? 120000 : 60000);
+    this.schluss = setTimeout(() => { this.lauf++; this.aus(); this.pause(!this.zeit ? 'Das Livebild wurde beendet, um die Batterie zu schonen.' : (this.klingel ? 'Es hat um ' + this.zeit + ' Uhr geklingelt' : 'Bewegung um ' + this.zeit + ' Uhr') + '. Das Livebild wurde beendet, um die Batterie zu schonen.'); tuerZurueck(); }, this.klingel ? 120000 : 60000);
+  }
+  // Schnellzugriff vom Handy: Livebild der Türklingel zeigen, sobald es da ist nach dem Finger fragen.
+  blick() {
+    this.klingel = true; this.e.classList.add('vorn');
+    if (this.startet) return;
+    if (this.player) { fingerBeimKlingeln(this); return; }
+    this.live(false, true);
   }
   behalten() { clearTimeout(this.schluss); this.vonSelbst = false; this.bleib.hidden = true; }
   markieren() {
@@ -164,7 +172,7 @@ class Kachel {
     this.marke?.remove(); this.marke = null;
     this.ton.hidden = this.voll.hidden = true;
   }
-  stopp() { if (this.zeit) tuerZurueck(); this.zeit = null; this.klingel = false; this.vonSelbst = this.startet = false; this.e.classList.remove('vorn'); this.lauf++; this.aus(); this.lage(); this.modus(false); }
+  stopp() { if (this.zeit || this.klingel) tuerZurueck(); this.zeit = null; this.klingel = false; this.vonSelbst = this.startet = false; this.e.classList.remove('vorn'); this.lauf++; this.aus(); this.lage(); this.modus(false); }
   async knips() {
     this.neu.disabled = true; this.info.textContent = 'Nimmt neues Bild auf …'; this.info.className = '';
     try { await ruf('kamera/bild?id=' + encodeURIComponent(this.k.id), {}); this.thumb = null; await ladeKameras(true); }
@@ -210,7 +218,7 @@ let wachend = 0;
 const UNSCHARF = 'Blink meldet gerade keine Bewegungen: Schalte Blink oben scharf. Hilft das nicht, ist in der Blink-App die Bewegungserkennung der Kameras aus.';
 function alarmKnopf() {
   const b = $('#alarm'), an = stand.einstellungen.bewegung;
-  b.hidden = !stand.blink;
+  b.hidden = !stand.blink || stand.handy; // Meldungen überlässt das Handy der Blink-App
   b.setAttribute('aria-pressed', String(an));
   b.classList.toggle('unscharf', !wachend);
   b.replaceChildren(symbol('glocke'), 'Bewegungsalarm ' + (!an ? 'aus' : wachend ? 'an' : 'an, Blink unscharf'));
@@ -354,7 +362,7 @@ async function mitFinger(kachel) {
   const steuerung = new AbortController();
   const lauf = fingerLauf = {kachel, abbrechen: () => { lauf.bildWeg = true; steuerung.abort(); }};
   $('#tfehler').textContent = '';
-  $('#tasten').replaceChildren(kachel ? el('p.ruf', {role: 'status'}, 'Es klingelt. Sieh nach, wer da ist, und leg den Finger auf, um zu entriegeln.') : el('p.hinweis', {role: 'status'}, 'Leg den Finger auf den Leser.'),
+  $('#tasten').replaceChildren(kachel ? el('p.ruf', {role: 'status'}, (kachel.zeit ? 'Es klingelt. ' : '') + 'Sieh nach, wer da ist, und leg den Finger auf, um zu entriegeln.') : el('p.hinweis', {role: 'status'}, 'Leg den Finger auf den Leser.'),
     el('button.neben', {onclick: () => { steuerung.abort(); pinFrage(); }}, 'Stattdessen PIN'), el('button.still', {onclick: () => { steuerung.abort(); tasten(zuletzt); }}, 'Abbrechen'));
   try { await tuerBefehl('entriegeln', null, steuerung.signal); }
   catch (f) { if (lauf.bildWeg) tasten(zuletzt); else if (f.name !== 'AbortError') { pinFrage(); $('#tfehler').textContent = f.message; } }
@@ -366,6 +374,18 @@ async function fingerBeimKlingeln(kachel) {
   // Nur solange das Livebild der Klingel zu sehen ist und niemand gerade die PIN tippt.
   if (!kachel.klingel || !kachel.video || !$('#tasten') || $('#tasten input')?.value) return;
   mitFinger(kachel);
+}
+// Wird von der Kachel und der Startbildschirm-Verknüpfung des Handys ausgelöst.
+async function tuerBlick() {
+  if (dialog.open) dialog.close();
+  if (!stand.blink) return;
+  if (!kacheln.size) await ladeKameras(true);
+  const klingeln = [...kacheln.values()].filter(k => k.k.art === 'doorbell'), k = klingeln.find(x => x.k.online) || klingeln[0];
+  if (!k) { leiste('In deinem Blink-Konto ist keine Türklingel eingerichtet.'); return; }
+  kacheln.forEach(x => { if (x !== k && x.e.classList.contains('live')) x.stopp(); });
+  k.blick();
+  scrollTo(0, 0); $('main').scrollTo(0, 0);
+  if (!stand.finger) tuerBereit('Sieh erst nach, wer da ist.');
 }
 // Jemand steht vor der Tür: PIN-Feld gleich neben dem Livebild anbieten. Entriegelt wird nur mit PIN.
 let tuerRuf = false;
@@ -438,7 +458,7 @@ function einstellungen() {
   auto.onchange = async () => { try { await setzeEinstellung('autoUpdate', auto.checked); } catch (f) { auto.checked = !auto.checked; meld.textContent = f.message; } };
   const haken = (name, danach) => { const h = el('input', {type: 'checkbox'}); h.checked = stand.einstellungen[name]; h.onchange = async () => { h.disabled = true; meldB.textContent = ''; try { await setzeEinstellung(name, h.checked); danach?.(); } catch (f) { h.checked = !h.checked; meldB.textContent = f.message; } h.disabled = false; }; return h; };
   const zwei = (knopf, frage, tun) => { const b = el('button.neben', {onclick: async () => { if (b.textContent !== frage) { b.textContent = frage; return; } dialog.close(); await tun(); }}, knopf); return b; };
-  dialog.replaceChildren(
+  dialog.replaceChildren(...[
     el('div.kopf', null, el('h2', null, 'Einstellungen'), symbolKnopf('zu', 'Einstellungen schließen', () => dialog.close())),
     el('section', null, el('h3', null, 'Blink'), el('div.zeile', null, el('span', null, stand.blink ? 'Angemeldet als ' + stand.email : 'Nicht angemeldet'),
       stand.blink && zwei('Abmelden', 'Wirklich abmelden', async () => { await ruf('blink/abmelden', {}); blinkAbgemeldet(); }))),
@@ -449,9 +469,13 @@ function einstellungen() {
         stand.finger ? zwei('Ausschalten', 'Wirklich ausschalten', async () => { await ruf('finger', {an: false}); await ladeStand(); if (schloss) tasten(zuletzt); }) : el('button.neben', {onclick: fingerEinrichten}, 'Einrichten')),
       stand.switchbot && stand.finger && (stand.fingerGesicht
         ? el('p.hinweis', null, 'Dieser Laptop kann dich auch am Gesicht erkennen. Deshalb fragt HausBlick beim Klingeln erst nach einem Klick auf „Entriegeln“. Sonst könnte die Tür aufgehen, nur weil du davorsitzt.')
-        : el('label.haken', null, haken('fingerSofort'), 'Beim Klingeln sofort nach dem Finger fragen')),
+        : el('label.haken', null, haken('fingerSofort'), stand.handy ? 'Beim Schnellzugriff sofort nach dem Finger fragen' : 'Beim Klingeln sofort nach dem Finger fragen')),
       stand.switchbot && el('label.haken', null, haken('tuersensor', ladeTuer), 'Türsensor auswerten (braucht den Magneten am Rahmen)')),
-    el('section', null, el('h3', null, 'Bewegungsalarm'),
+    stand.handy && el('section', null, el('h3', null, 'Schnellzugriff zur Haustür'),
+      el('p.hinweis', null, 'Klingelt es, tippst du auf die Kachel oder das Symbol. Dann erscheint sofort das Livebild der Türklingel.'),
+      el('div.reihe', null, el('button.neben', {onclick: () => ruf('handy/kachel', {}).catch(f => { meld.textContent = f.message; })}, 'Kachel hinzufügen'),
+        el('button.neben', {onclick: () => ruf('handy/startbildschirm', {}).catch(f => { meld.textContent = f.message; })}, 'Auf den Startbildschirm'))),
+    !stand.handy && el('section', null, el('h3', null, 'Bewegungsalarm'),
       el('label.haken', null, haken('bewegung'), 'Bei Bewegung das Livebild der Kamera öffnen'),
       [...kacheln.values()].map(k => { const h = el('input', {type: 'checkbox'}); h.checked = !stand.einstellungen.stumm.includes(k.k.id);
         h.onchange = async () => { const rest = stand.einstellungen.stumm.filter(x => x !== k.k.id); try { await setzeEinstellung('stumm', h.checked ? rest : [...rest, k.k.id]); } catch (f) { h.checked = !h.checked; meldB.textContent = f.message; } };
@@ -459,14 +483,14 @@ function einstellungen() {
       el('label.haken', null, haken('klingel'), 'Beim Klingeln Livebild und PIN-Feld zum Entriegeln zeigen'),
       el('label.haken', null, haken('hintergrund'), 'Auch bei geschlossenem Fenster wachen und mit Windows starten'),
       stand.blink && !wachend && el('p.hinweis', null, UNSCHARF), meldB),
-    stand.blink && el('section', null, el('h3', null, 'Schnelles Klingeln'), el('div.zeile', null,
+    stand.blink && !stand.handy && el('section', null, el('h3', null, 'Schnelles Klingeln'), el('div.zeile', null,
       el('p.hinweis', null, stand.push.verbunden ? 'Verbunden. Klingeln und Bewegung kommen sofort an.' : stand.push.fehler || (stand.push.an ? 'Verbindung wird aufgebaut …' : 'Noch nicht eingerichtet. Klingeln kommt verspätet an.')),
       stand.push.an ? zwei('Abschalten', 'Wirklich abschalten', async () => { await ruf('push/trennen', {}); leiste('Schnelles Klingeln ist aus.'); }) : el('button.neben', {onclick: pushEinrichten}, 'Einrichten'))),
     el('section', null, el('h3', null, 'Updates'), el('div.zeile', null, el('span', null, 'Version ' + stand.version),
       el('button.neben', {onclick: async e => { const b = e.target; b.disabled = true; meld.textContent = 'Sucht …'; try { const u = await ruf('update/pruefen'); meld.textContent = u.neu ? '' : 'Du hast die neueste Version.'; if (u.neu) { dialog.close(); updateLeiste(u); } } catch (f) { meld.textContent = f.message; } b.disabled = false; }}, 'Nach Updates suchen')),
-      el('label.haken', null, auto, 'Updates beim Start automatisch einspielen'), meld),
+      !stand.handy && el('label.haken', null, auto, 'Updates beim Start automatisch einspielen'), meld),
     el('section', null, el('h3', null, 'Hilfe bei Fehlern'), el('div.zeile', null, el('p.hinweis', null, 'Das Protokoll enthält keine Passwörter, Schlüssel oder Bilder.'),
-      el('button.neben', {onclick: async e => { const t = await (await fetch('/api/protokoll', {headers: {'X-Key': KEY}})).text(); await navigator.clipboard.writeText(t); e.target.textContent = 'Protokoll kopiert'; }}, 'Protokoll kopieren'))));
+      el('button.neben', {onclick: async e => { if (stand.handy) { await ruf('handy/protokoll', {}); e.target.textContent = 'Protokoll kopiert'; return; } const t = await (await fetch('/api/protokoll', {headers: {'X-Key': KEY}})).text(); await navigator.clipboard.writeText(t); e.target.textContent = 'Protokoll kopiert'; }}, 'Protokoll kopieren')))].filter(Boolean));
   dialog.open || dialog.showModal();
 }
 async function fingerEinrichten() {
@@ -476,8 +500,8 @@ async function fingerEinrichten() {
   let i; try { i = await ruf('finger'); } catch (f) { i = {grund: f.message}; }
   if (!i.bereit) { dialog.replaceChildren(kopf, el('p.hinweis', null, i.grund), zurueck); return; }
   dialog.replaceChildren(kopf,
-    el('p.hinweis', null, 'Gib einmal deine PIN ein und leg dann den Finger auf. HausBlick erfährt von Windows nur, ob der Finger stimmt.'),
-    el('p.hinweis', null, 'Windows nimmt statt des Fingers auch die Windows-PIN an. Wer sie kennt oder einen Finger auf diesem Laptop eingerichtet hat, kann dann auch die Haustür entriegeln.'),
+    el('p.hinweis', null, 'Gib einmal deine PIN ein und leg dann den Finger auf. HausBlick erfährt von ' + (stand.handy ? 'Android' : 'Windows') + ' nur, ob der Finger stimmt.'),
+    el('p.hinweis', null, stand.handy ? 'Jeder Finger, der auf diesem Handy eingerichtet ist, kann dann auch die Haustür entriegeln.' : 'Windows nimmt statt des Fingers auch die Windows-PIN an. Wer sie kennt oder einen Finger auf diesem Laptop eingerichtet hat, kann dann auch die Haustür entriegeln.'),
     formular([{name: 'pin', text: 'PIN der Haustür', art: 'password', zahl: true, max: 8, klasse: 'pin'}], 'Fingerabdruck einschalten',
       async d => { await ruf('finger', {an: true, pin: d.pin}); await ladeStand(); dialog.close(); if (schloss) tasten(zuletzt); leiste('Der Fingerabdruck ist eingeschaltet.'); }, 'Finger auflegen …'), zurueck);
 }
@@ -515,6 +539,12 @@ function leiste(text, ...knoepfe) {
 }
 const updateLeiste = u => leiste('Version ' + u.version + ' ist da. ' + (u.text || ''), el('button', {onclick: () => einspielen(u)}, 'Jetzt aktualisieren'));
 async function einspielen(u) {
+  if (stand.handy) {
+    leiste('Version ' + u.version + ' wird geladen …', el('span'));
+    try { await ruf('update/einspielen', {}); leiste('Bestätige die Installation. Danach öffnest du HausBlick neu.'); }
+    catch (f) { leiste(f.message, el('button', {onclick: () => leiste()}, 'Schließen')); }
+    return;
+  }
   leiste('Version ' + u.version + ' wird eingespielt. HausBlick startet gleich neu.', el('span'));
   try { await ruf('update/einspielen', {}); } catch (f) { leiste(f.message, el('button', {onclick: () => leiste()}, 'Schließen')); return; }
   for (let i = 0; i < 60; i++) { // die neue Version hat einen neuen Sitzungsschlüssel → 403 → neu laden
@@ -529,7 +559,7 @@ async function sucheUpdate(beimStart) {
   if (!u.neu) return;
   const marke = 'update-' + u.version;
   const beschaeftigt = esLaeuftLive() || tuerArbeitet || fingerLauf || dialog.open || $('#tasten form') || [...document.querySelectorAll('input')].some(i => i.value && i.type !== 'checkbox');
-  if (beimStart && stand.einstellungen.autoUpdate && !beschaeftigt && !sessionStorage.getItem(marke)) { sessionStorage.setItem(marke, '1'); einspielen(u); }
+  if (beimStart && !stand.handy && stand.einstellungen.autoUpdate && !beschaeftigt && !sessionStorage.getItem(marke)) { sessionStorage.setItem(marke, '1'); einspielen(u); }
   else updateLeiste(u);
 }
 
@@ -538,6 +568,7 @@ async function ladeStand() {
   const s = await ruf('stand');
   if (s.finger) { try { s.fingerGesicht = (await ruf('finger')).gesicht; } catch { s.fingerGesicht = true; } }
   stand = s;
+  document.documentElement.classList.toggle('handy', !!s.handy);
 }
 beschrifte($('#einstellungen'), 'regler', 'Einstellungen');
 beschrifte($('#aktualisieren'), 'neu', 'Aktualisieren');
@@ -546,11 +577,14 @@ $('#aktualisieren').onclick = async e => { const b = e.currentTarget; b.disabled
 (async () => {
   new EventSource('/api/alive?key=' + KEY).addEventListener('bewegung', e => { const b = JSON.parse(e.data); bewegung(b.id, b.zeit, b.klingel); });
   try { await ladeStand(); } catch (f) { leiste(f.message, el('span')); return; }
-  if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true).then(() => { const q = new URLSearchParams(location.search); if (q.has('bewegung')) { history.replaceState(null, '', '/'); bewegung(q.get('bewegung'), q.get('zeit'), q.has('klingel')); } }); } else blinkFormular();
+  if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true).then(() => { const q = new URLSearchParams(location.search); if (q.get('ziel') === 'klingel') { history.replaceState(null, '', '/'); tuerBlick(); } else if (q.has('bewegung')) { history.replaceState(null, '', '/'); bewegung(q.get('bewegung'), q.get('zeit'), q.has('klingel')); } }); } else blinkFormular();
   if (stand.switchbot) { tBereich.replaceChildren(el('h2', null, 'Haustür'), el('p.hinweis', null, 'Wird abgefragt …')); ladeTuer(); } else tuerFormular();
   sucheUpdate(true);
   setInterval(() => { if (!document.hidden) ladeKameras(); }, 60000);
   setInterval(() => { if (!document.hidden) ladeTuer(); }, 30000);
   setInterval(() => sucheUpdate(false), 6 * 3600e3);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { ladeKameras(); ladeTuer(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { ladeKameras(); ladeTuer(); }
+    else if (stand.handy) kacheln.forEach(k => { if (k.e.classList.contains('live')) k.stopp(); }); // schont Akku und Datenvolumen
+  });
 })();

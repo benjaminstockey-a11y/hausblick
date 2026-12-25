@@ -478,3 +478,38 @@ func TestWindowsHello(t *testing.T) {
 		t.Fatal("Schnittstelle fehlerhaft")
 	}
 }
+
+func TestHandyZugang(t *testing.T) {
+	_, p := start(t)
+	p.a.startGeheim = strings.Repeat("g", 40)
+	s := httptest.NewServer(p.a.routes())
+	defer s.Close()
+	fmt.Sscanf(s.URL, "http://127.0.0.1:%d", &Port)
+	hole := func(weg, cookie string) (int, string) {
+		r, _ := http.NewRequest("GET", s.URL+weg, nil)
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: "start", Value: cookie})
+		}
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for _, c := range []string{"", "falsch"} {
+		if code, b := hole("/", c); code != 403 || strings.Contains(b, p.a.key) {
+			t.Fatalf("fremde App bekommt die Oberfläche: %d", code)
+		}
+		if code, b := hole("/index.html", c); strings.Contains(b, p.a.key) || code == 200 {
+			t.Fatal("index.html offen")
+		}
+	}
+	if code, b := hole("/", p.a.startGeheim); code != 200 || !strings.Contains(b, p.a.key) {
+		t.Fatal("eigene App kommt nicht hinein")
+	}
+	if _, b := hole("/api/owner", ""); b == ownerToken() {
+		t.Fatal("Steuerweg offen")
+	}
+}

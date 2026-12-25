@@ -143,3 +143,26 @@ dialog>.hinweis,dialog>ol,dialog>.reihe{margin-top:18px}
 
 @media(max-width:860px){#uebersicht{display:none}main{display:block;overflow:auto}#kameras{grid-template-columns:1fr;overflow:visible}#tuer{border-left:0;border-top:1px solid var(--linie)}}
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
+
+/* Handy-App: Haustür zuerst, bei laufendem Livebild das Bild oben und die Tür direkt darunter */
+.handy body{font-size:16px;-webkit-tap-highlight-color:transparent}
+.handy header{height:56px;padding:0 8px 0 16px}
+.handy main{display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+.handy #tuer{order:-1;border:0;border-bottom:1px solid var(--linie);flex:none;overflow:visible;padding:16px}
+.handy main.mitLive #tuer{order:0;border-bottom:0}
+.handy #kameras{overflow:visible;flex:none;padding:16px;gap:16px;grid-template-columns:1fr}
+.handy main.mitLive #kameras{padding:0}
+.handy main.mitLive .kamera:not(.live){display:none}
+.handy main.mitLive .kamera{border-width:0 0 1px;border-radius:0}
+.handy .riegel{max-height:96px}
+.handy main.mitLive .riegel,.handy main.mitLive #angaben,.handy main.mitLive #tuer>h2{display:none}
+.handy .live .sicht{max-height:60vh}
+.handy #tuer .haupt,.handy #tuer .neben{height:56px;font-size:17px}
+.handy .symbol{width:46px;height:46px}
+.handy .haken{min-height:44px}
+.handy dialog{width:100vw;max-width:none;max-height:100%;height:100%;border:0;border-radius:0;margin:0}
+.handy .knoepfe .neben{padding:0 12px}
+.handy .live .fuss{flex-wrap:wrap;gap:6px 10px;padding:10px 8px 8px 16px}
+.handy .live .titel{flex:1 0 100%}
+.handy .live .knoepfe{width:100%;margin:0 0 0 -8px}
+.handy .live .knoepfe .neben:last-child{margin-left:auto}

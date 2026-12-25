@@ -465,6 +465,9 @@ func (f *Fake) serveImmi(c net.Conn) {
 }
 
 func devStart() {
+	if istHandy { // Testlauf im simulierten Handy: Dienste nachstellen, Fenster-Umwege gibt es dort nicht
+		os.Setenv("HAUSBLICK_TEST", dataDir())
+	}
 	if os.Getenv("HAUSBLICK_ECHT") == "" {
 		startFake()
 		fmt.Println(oauthBase)
@@ -483,6 +486,17 @@ func devStart() {
 				}
 				return errors.New("Der Finger wurde zu oft nicht erkannt. Nimm die PIN.")
 			}
+		}
+		if istHandy { // Angaben für den Testlauf im simulierten Handy (landen im Systemprotokoll)
+			fmt.Fprintln(os.Stderr, "DIENST", oauthBase)
+			go func() {
+				fmt.Fprintf(os.Stderr, "FINGERSTAND %+v\n", helloStand())
+				r, err := http.Get("https://github.com/robots.txt")
+				if err == nil {
+					r.Body.Close()
+				}
+				fmt.Fprintln(os.Stderr, "NETZ", err == nil && r.StatusCode == 200, err)
+			}()
 		}
 		taktCloud, taktPush = time.Second, 5*time.Second
 	}

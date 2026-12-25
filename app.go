@@ -20,22 +20,23 @@ import (
 var webFS embed.FS
 
 type app struct {
-	srv      *http.Server
-	st       *Store
-	blink    *Blink
-	sb       *SwitchBot
-	key      string // Schlüssel dieser Sitzung, steckt nur in der eigenen Oberfläche
-	mu       sync.Mutex
-	clients  int
-	hadOne   bool
-	lives    map[string]*Live
-	tuer     []Schloss
-	started  time.Time
-	quit     chan struct{}
-	waechter *Waechter
-	push     *Push
-	hoerer   map[chan Bewegung]bool
-	once     sync.Once
+	srv         *http.Server
+	st          *Store
+	blink       *Blink
+	sb          *SwitchBot
+	key         string // Schlüssel dieser Sitzung, steckt nur in der eigenen Oberfläche
+	mu          sync.Mutex
+	clients     int
+	hadOne      bool
+	lives       map[string]*Live
+	tuer        []Schloss
+	started     time.Time
+	quit        chan struct{}
+	waechter    *Waechter
+	push        *Push
+	startGeheim string // nur Handy: Zugang zur Oberfläche
+	hoerer      map[chan Bewegung]bool
+	once        sync.Once
 }
 
 func url() string { return fmt.Sprintf("http://127.0.0.1:%d/", Port) }
@@ -136,6 +137,10 @@ func (a *app) routes() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			if !a.darfStarten(r) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
 			b, _ := fs.ReadFile(sub, "index.html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, strings.Replace(string(b), "{{KEY}}", a.key, 1))
@@ -143,11 +148,14 @@ func (a *app) routes() http.Handler {
 		}
 		static.ServeHTTP(w, r)
 	})
-	mux.HandleFunc("GET /api/owner", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, ownerToken()) })
-	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-		go func() { time.Sleep(200 * time.Millisecond); a.stop() }()
-	})
+	if a.startGeheim == "" { // auf dem Handy steuert die App den Kern, nicht das Netz
+		mux.HandleFunc("GET /api/owner", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, ownerToken()) })
+		mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+			go func() { time.Sleep(200 * time.Millisecond); a.stop() }()
+		})
+	}
+	a.handyWege(mux)
 	mux.HandleFunc("GET /api/alive", a.mit(a.handleAlive))
 	mux.HandleFunc("GET /api/stand", a.json(func(r *http.Request) (any, error) {
 		g := a.st.get()
@@ -155,7 +163,7 @@ func (a *app) routes() http.Handler {
 		if g.Blink != nil {
 			email = g.Blink.Email
 		}
-		return map[string]any{"version": Version, "updates": RepoOwner != "", "blink": g.Blink != nil, "email": email,
+		return map[string]any{"handy": istHandy, "version": Version, "updates": RepoOwner != "", "blink": g.Blink != nil, "email": email,
 			"switchbot": g.SBToken != "", "push": a.push.stand(), "finger": g.Finger, "einstellungen": loadSettings()}, nil
 	}))
 	mux.HandleFunc("POST /api/einstellungen", a.json(func(r *http.Request) (any, error) {
