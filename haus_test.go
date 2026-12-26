@@ -513,3 +513,58 @@ func TestHandyZugang(t *testing.T) {
 		t.Fatal("Steuerweg offen")
 	}
 }
+
+func TestTuerGeoeffnet(t *testing.T) {
+	alt, altF := taktTuer, taktTuerFlink
+	taktTuer, taktTuerFlink = 30*time.Millisecond, 30*time.Millisecond
+	t.Cleanup(func() { taktTuer, taktTuerFlink = alt, altF })
+	f, p := start(t)
+	p.anmelden()
+	tuer := func(s string) { f.mu.Lock(); f.Tuer = s; f.mu.Unlock() }
+	tuer("open")
+	p.muss("POST", "/api/tuer/verbinden", map[string]string{"token": "tok", "secret": "geheim", "pin": "4711"})
+	h := make(chan Bewegung, 8)
+	p.a.mu.Lock()
+	p.a.hoerer[h] = true
+	p.a.mu.Unlock()
+	ctx, stopp := context.WithCancel(t.Context())
+	fertig := make(chan bool)
+	go func() { p.a.tuerLauf(ctx); close(fertig) }()
+	t.Cleanup(func() { stopp(); <-fertig })
+	leer := func(was string) {
+		t.Helper()
+		select {
+		case b := <-h:
+			t.Fatalf("%s: %+v", was, b)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	kommt := func(was string) {
+		t.Helper()
+		select {
+		case b := <-h:
+			if !b.Tuer || b.ID != "doorbell-4" {
+				t.Fatalf("%s: %+v", was, b)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("nicht gemeldet: " + was)
+		}
+	}
+	leer("beim Start schon offen")
+	tuer("closed")
+	leer("Schließen")
+	tuer("open")
+	kommt("erstes Öffnen")
+	leer("steht weiter offen")
+	tuer("closed")
+	leer("Schließen")
+	tuer("open")
+	kommt("zweites Öffnen")
+	e := loadSettings()
+	e.TuerLive = false
+	saveSettings(e)
+	tuer("closed")
+	time.Sleep(200 * time.Millisecond)
+	tuer("open")
+	leer("abgeschaltet")
+}

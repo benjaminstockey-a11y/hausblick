@@ -141,15 +141,17 @@ type Einstellungen struct {
 	Klingel      bool     `json:"klingel"`      // Livebild und Entriegeln beim Klingeln zeigen
 	Stumm        []string `json:"stumm"`        // Kameras, die keinen Bewegungsalarm auslösen
 	Tuersensor   bool     `json:"tuersensor"`   // Offen/Geschlossen des Schlosses auswerten
+	TuerLive     bool     `json:"tuerLive"`     // Livebild der Türklingel, wenn die Tür aufgeht
 	FingerSofort bool     `json:"fingerSofort"` // beim Klingeln ohne Klick nach dem Finger fragen
 	Hintergrund  bool     `json:"hintergrund"`  // ohne Fenster weiterlaufen und mit Windows starten
 }
 
-func (e Einstellungen) wacht() bool { return e.Bewegung || e.Klingel }
+func (e Einstellungen) wacht() bool    { return e.Bewegung || e.Klingel }
+func (e Einstellungen) tuerLive() bool { return e.TuerLive && e.Tuersensor }
 
 func settingsPath() string { return filepath.Join(dataDir(), "einstellungen.json") }
 func loadSettings() Einstellungen {
-	e := Einstellungen{AutoUpdate: true, Bewegung: true, Klingel: true, Tuersensor: true, FingerSofort: true}
+	e := Einstellungen{AutoUpdate: true, Bewegung: true, Klingel: true, Tuersensor: true, TuerLive: true, FingerSofort: true}
 	if b, err := os.ReadFile(settingsPath()); err == nil {
 		_ = json.Unmarshal(b, &e)
 	}

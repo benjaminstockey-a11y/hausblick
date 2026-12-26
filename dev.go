@@ -499,5 +499,6 @@ func devStart() {
 			}()
 		}
 		taktCloud, taktPush = time.Second, 5*time.Second
+		taktTuer, taktTuerFlink = 2*time.Second, time.Second
 	}
 }

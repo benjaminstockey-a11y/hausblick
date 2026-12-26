@@ -36,6 +36,10 @@ type app struct {
 	push        *Push
 	startGeheim string // nur Handy: Zugang zur Oberfläche
 	hoerer      map[chan Bewegung]bool
+	flinkBis    time.Time // bis dahin den Türsensor häufiger abfragen
+	standID     string    // letzte Antwort des Türschlosses
+	stand       Status
+	standZeit   time.Time
 	once        sync.Once
 }
 
@@ -76,6 +80,7 @@ func runApp(relaunch, still bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.waechter.lauf(ctx, func() bool { return loadSettings().wacht() && a.st.get().Blink != nil })
+	go a.tuerLauf(ctx)
 	go a.push.lauf(ctx, func() bool { return loadSettings().wacht() })
 	if !relaunch && !still { // nach einem Update lädt sich das offene Fenster selbst neu
 		openWindow(url())
@@ -105,7 +110,7 @@ func (a *app) watchLifetime() {
 			bleibt := loadSettings()
 			ende := ohne >= 90 || (!a.hadOne && time.Since(a.started) > 5*time.Minute)
 			a.mu.Unlock()
-			if ende && !(bleibt.Hintergrund && bleibt.wacht()) {
+			if ende && !(bleibt.Hintergrund && (bleibt.wacht() || bleibt.tuerLive())) {
 				a.shutdown()
 				return
 			}
@@ -288,6 +293,15 @@ func (a *app) routes() http.Handler {
 		if err != nil {
 			return nil, err
 		}
+		// Die regelmäßige Abfrage der Oberfläche nimmt den Stand des Türwächters mit, das schont das Tageslimit.
+		if r.URL.Query().Has("reicht") {
+			a.mu.Lock()
+			st, da := a.stand, a.standID == id && time.Since(a.standZeit) < taktTuer+5*time.Second
+			a.mu.Unlock()
+			if da {
+				return st, nil
+			}
+		}
 		g := a.st.get()
 		return a.sb.status(g.SBToken, g.SBSecret, id)
 	}))
@@ -394,7 +408,12 @@ func (a *app) handleAlive(w http.ResponseWriter, r *http.Request) {
 
 // bewegung zeigt eine erkannte Bewegung an: im offenen Fenster, sonst in einem neuen.
 func (a *app) bewegung(b Bewegung) {
-	if e := loadSettings(); (b.Klingel && !e.Klingel) || (!b.Klingel && (!e.Bewegung || slices.Contains(e.Stumm, b.ID))) {
+	if k := a.klingelKamera(); !b.Tuer && k != nil && k.ID == b.ID {
+		a.tuerFlink()
+	}
+	if e := loadSettings(); b.Tuer {
+		// eigene Einstellung, schon geprüft
+	} else if (b.Klingel && !e.Klingel) || (!b.Klingel && (!e.Bewegung || slices.Contains(e.Stumm, b.ID))) {
 		return
 	}
 	a.mu.Lock()
@@ -413,6 +432,9 @@ func (a *app) bewegung(b Bewegung) {
 	q := neturl.Values{"bewegung": {b.ID}, "zeit": {b.Zeit.UTC().Format(time.RFC3339)}}
 	if b.Klingel {
 		q.Set("klingel", "1")
+	}
+	if b.Tuer {
+		q.Set("tuer", "1")
 	}
 	openWindow(url() + "?" + q.Encode())
 }
@@ -576,6 +598,12 @@ func (a *app) tuerBefehl(r *http.Request, cmd string) (any, error) {
 		if err := a.bestaetige(r, q.Finger, q.Pin, "HausBlick: Haustür entriegeln"); err != nil {
 			return nil, err
 		}
+	}
+	a.mu.Lock()
+	a.standZeit = time.Time{} // gilt nach dem Befehl nicht mehr
+	a.mu.Unlock()
+	if cmd == "unlock" {
+		a.tuerFlink()
 	}
 	g := a.st.get()
 	return nil, a.sb.befehl(g.SBToken, g.SBSecret, id, cmd)

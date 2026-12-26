@@ -29,6 +29,7 @@ type Bewegung struct {
 	Name    string    `json:"name"`
 	Zeit    time.Time `json:"zeit"`
 	Klingel bool      `json:"klingel"` // Klingelknopf gedrückt, nicht nur Bewegung
+	Tuer    bool      `json:"tuer"`    // Haustür wurde geöffnet
 }
 
 type Waechter struct {
@@ -240,7 +241,7 @@ func (w *Waechter) pruefe(key, quelle string, k Kamera, zeit time.Time, laenge t
 		return
 	}
 	logf("%s: Modell %s, Quelle %s, gemeldet %.0f s nach Beginn", was, k.Typ, quelle, time.Since(zeit).Seconds())
-	w.melden(Bewegung{k.ID, k.Name, zeit, klingel})
+	w.melden(Bewegung{ID: k.ID, Name: k.Name, Zeit: zeit, Klingel: klingel})
 }
 
 // neu verhindert, dass dasselbe Ereignis zweimal kommt (Push und Abfrage) und dass die Bewegung,
@@ -300,5 +301,5 @@ func (w *Waechter) vonPush(kamera, netz, name string, zeit time.Time, klingel bo
 		return
 	}
 	logf("Push gemeldet: Modell %s, Klingeln %v, %.0f s nach dem Ereignis", treffer.Typ, klingel, time.Since(zeit).Seconds())
-	w.melden(Bewegung{treffer.ID, treffer.Name, zeit, klingel})
+	w.melden(Bewegung{ID: treffer.ID, Name: treffer.Name, Zeit: zeit, Klingel: klingel})
 }
