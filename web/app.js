@@ -314,10 +314,10 @@ let schloesser = [], schloss = null, tuerLauf = 0, tuerArbeitet = false;
 
 const RIEGEL = `<svg class="riegel" viewBox="0 0 292 104" aria-hidden="true">
 <defs><linearGradient id="stahl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dfe5e8"/><stop offset=".5" stop-color="#a9b5bc"/><stop offset="1" stop-color="#7d8a92"/></linearGradient></defs>
-<rect width="292" height="104" fill="#12171b"/><rect width="180" height="104" fill="#2a343c"/><rect x="188" width="104" height="104" fill="#232c33"/>
-<rect x="188" y="33" width="60" height="38" rx="2" fill="#0c1013"/>
+<rect width="292" height="104" fill="#060c0f"/><rect width="180" height="104" fill="#1a313d"/><rect x="188" width="104" height="104" fill="#152935"/>
+<rect x="188" y="33" width="60" height="38" rx="2" fill="#060c0f"/>
 <g class="bolzen"><rect x="44" y="38" width="134" height="28" rx="3" fill="url(#stahl)"/></g>
-<rect x="20" y="16" width="100" height="72" rx="8" fill="#3a4750"/><circle cx="70" cy="52" r="23" fill="#2a343c"/>
+<rect x="20" y="16" width="100" height="72" rx="8" fill="#2c5163"/><circle cx="70" cy="52" r="23" fill="#1a313d"/>
 <g class="knauf"><rect x="64" y="32" width="12" height="40" rx="6" fill="url(#stahl)"/></g></svg>`;
 
 function tuerAnsicht() {

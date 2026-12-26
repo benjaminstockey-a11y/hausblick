@@ -59,6 +59,7 @@ func runApp(relaunch, still bool) {
 		if mine {
 			if !still {
 				openWindow(url())
+				fensterAbwarten()
 			}
 			return
 		}

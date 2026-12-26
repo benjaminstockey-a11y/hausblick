@@ -199,6 +199,7 @@ func registerUninstall()               {}
 func openWindow(string)                {}
 func detached(string, ...string) error { return errors.New("nur unter Windows") }
 func replaceFile(string, string) error { return errors.New("nur unter Windows") }
+func fensterAbwarten()                 {}
 func fensterZeigen()                   {}
 func autostart(bool) error             { return nil }
 func dataDir() string                  { return datenOrdner }
