@@ -114,8 +114,8 @@ final class Kern {
                 switch (b.optString("art")) {
                     case "bereit": bereit(b.getInt("zahl")); break;
                     case "meldung": {
-                        JSONArray l = b.getJSONArray("liste");
-                        Meldungen.zeige(app, l.getString(0), b.getString("text"), l.length() > 1);
+                        JSONArray z = b.getJSONArray("liste");
+                        Meldungen.zeige(app, z.getString(0), b.getString("text"), z.length() > 1);
                         break;
                     }
                     case "meldungweg": Meldungen.weg(app, b.getString("text")); break;
