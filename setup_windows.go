@@ -121,7 +121,7 @@ func uninstall() {
 	_ = autostart(false)
 
 	paths := []string{installDir(), filepath.Join(os.Getenv("LOCALAPPDATA"), AppName)}
-	if ask("Sollen auch die gespeicherten Anmeldungen (Blink, SwitchBot) und die PIN gelöscht werden?\n\nWähle „Nein“, wenn du das Programm später wieder installieren willst.") {
+	if ask("Sollen auch die gespeicherten Anmeldungen (Blink, SwitchBot, Fritzbox) und die PIN gelöscht werden?\n\nWähle „Nein“, wenn du das Programm später wieder installieren willst.") {
 		paths = append(paths, filepath.Join(os.Getenv("APPDATA"), AppName))
 	}
 	// Den eigenen Ordner kann die laufende exe nicht löschen – das erledigt cmd kurz nach dem Beenden.

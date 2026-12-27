@@ -27,6 +27,7 @@ const SYMBOLE = {
   foto: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13.2" r="3.3"/>',
   ton: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.7a7.5 7.5 0 0 1 0 10.6"/>',
   stumm: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  telefon: '<path d="M6 4h3.2l1.6 4.2-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2L20 14.8V18a2 2 0 0 1-2.2 2A16 16 0 0 1 4 6.2 2 2 0 0 1 6 4z"/>',
   voll: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
   zu: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
@@ -267,7 +268,7 @@ async function bewegung(id, zeit, klingel, tuer) {
   if (!kacheln.has(id)) await ladeKameras(true);
   const k = kacheln.get(id);
   if (!k) return;
-  if (klingel && dialog.open && ![...dialog.querySelectorAll('input:not([type=checkbox])')].some(i => i.value)) dialog.close();
+  if (klingel && dialog.open && ![...dialog.querySelectorAll('input:not([type=checkbox],[data-fest])')].some(i => i.value)) dialog.close();
   k.bewegung(zeit, klingel, tuer);
   kBereich.scrollTo({top: 0});
   if (tuer) { ladeTuer(true); return; }
@@ -285,7 +286,7 @@ function blinkAbgemeldet(text) {
 function formular(felder, knopf, senden, laeuft) {
   const f = el('p.fehler', {role: 'alert', hidden: true});
   const b = el('button.haupt', null, knopf); b.type = 'submit';
-  const form = el('form', null, felder.map(x => el('label', null, x.text, el('input', {name: x.name, type: x.art || 'text', autocomplete: x.auto || 'off', inputmode: x.zahl && 'numeric', maxlength: x.max, class: x.klasse, required: true, spellcheck: 'false'}))), f, b);
+  const form = el('form', null, felder.map(x => el('label', null, x.text, el('input', {name: x.name, type: x.art || 'text', autocomplete: x.auto || 'off', inputmode: x.zahl && 'numeric', maxlength: x.max, class: x.klasse, value: x.wert, 'data-fest': !!x.wert, required: true, spellcheck: 'false'}))), f, b);
   form.onsubmit = async e => {
     e.preventDefault();
     b.disabled = true; b.textContent = laeuft; f.hidden = true;
@@ -455,6 +456,84 @@ function tuerFormular() {
       'Verbinden', async d => { await ruf('tuer/verbinden', d); await ladeStand(); await ladeTuer(); }, 'Verbindet …'));
 }
 
+/* ---------- Heimnetz (Fritzbox) ---------- */
+let netz = {geraete: [], meldungen: []}, meldungUhr, gezeigt;
+async function ladeNetz() {
+  if (stand.handy || !stand.fritz) { $('#netz').hidden = $('#meldung').hidden = true; return; }
+  try { netz = await ruf('fritz'); } catch { return; }
+  if (!netz.verbunden) { stand.fritz = false; return ladeNetz(); }
+  zeigeNetz(); zeigeMeldung();
+}
+const uhr = z => new Date(z).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
+function zeigeNetz() {
+  const n = $('#netz'), an = netz.geraete.filter(g => g.online).length, neu = netz.geraete.filter(g => g.neu).length;
+  const leute = netz.geraete.filter(g => g.rolle === 'person'), weg = netz.geraete.filter(g => g.rolle === 'wacht' && g.weg);
+  n.hidden = false;
+  n.replaceChildren(el('div.zeile', null, el('h2', null, 'Heimnetz'), el('button.still', {onclick: () => geraeteListe()}, 'Geräte')),
+    ...(netz.fehler ? [el('p.warnung', null, netz.fehler)] : !netz.erreicht ? [el('p.hinweis', null, 'Die Fritzbox wird abgefragt …')] : [
+      neu > 0 && el('button.neues', {onclick: () => geraeteListe()}, neu === 1 ? '1 neues Gerät ansehen' : neu + ' neue Geräte ansehen'),
+      ...weg.map(g => el('p.punkt.weg', null, g.name + ' ist offline')),
+      leute.length > 0 && el('div.leute', null, leute.map(g => el('span.punkt' + (g.online ? '.an' : ''), null, (g.person || g.name) + (g.online ? ' ist da' : ' ist nicht im WLAN')))),
+      el('p.hinweis', null, (an === 1 ? '1 Gerät' : an + ' Geräte') + ' online' + (weg.length ? '' : ', kein Ausfall'))]).filter(Boolean));
+}
+// Anrufe zuerst, dann die neueste Meldung. Jede bleibt stehen, bis sie weggeklickt ist oder sich erledigt hat.
+function zeigeMeldung() {
+  const l = netz.meldungen, m = l.findLast(x => x.art === 'anruf') || l.at(-1), feld = $('#meldung');
+  if (m?.id === gezeigt) return;
+  clearTimeout(meldungUhr);
+  gezeigt = m?.id; feld.hidden = !m;
+  if (!m) return;
+  const weg = async () => { try { await ruf('fritz/gesehen', {id: m.id}); } catch {} await ladeNetz(); };
+  feld.className = m.art;
+  feld.replaceChildren(...[m.art === 'anruf' && symbol('telefon'),
+    el('p', null, m.art === 'anruf' ? [el('small', null, 'Anruf auf dem Festnetz'), el('b', null, m.text)] : [m.text, el('small', null, uhr(m.zeit) + ' Uhr')]),
+    m.art === 'neu' && el('button', {onclick: () => { weg(); geraeteListe(); }}, 'Ansehen'),
+    el('button', {onclick: weg}, 'Schließen')].filter(Boolean));
+  if (m.art === 'da') meldungUhr = setTimeout(weg, 20000);
+}
+async function geraeteListe() {
+  await ladeNetz();
+  const fehler = el('p.fehler', {role: 'alert'});
+  const zeile = g => {
+    const wahl = el('select', {'aria-label': 'Was HausBlick bei ' + g.name + ' tun soll'},
+      ...[['', 'Nur anzeigen'], ['wacht', 'Ausfall melden'], ['person', 'Zeigt, wer da ist']].map(([w, t]) => el('option', {value: w, selected: w === g.rolle || (!w && !g.rolle)}, t)));
+    const name = el('input', {'data-fest': true, maxlength: 30, placeholder: 'Name, zum Beispiel Benjamin', 'aria-label': 'Name zu ' + g.name, value: g.person || '', hidden: g.rolle !== 'person'});
+    const sichern = async kenne => {
+      fehler.textContent = '';
+      try { await ruf('fritz/geraet', {mac: g.mac, rolle: wahl.value, person: name.value, kenne: !!kenne}); } catch (f) { fehler.textContent = f.message; return; }
+      g.rolle = wahl.value; g.person = name.value; name.hidden = wahl.value !== 'person';
+      if (kenne) geraeteListe();
+    };
+    wahl.onchange = () => sichern().then(() => { if (!name.hidden) name.focus(); });
+    name.onchange = () => sichern();
+    return el('div.geraet', null, el('div.punkt' + (g.online ? '.an' : g.weg ? '.weg' : ''), null, el('div.titel', null, el('h4', {title: g.name}, g.name),
+      el('small', null, [g.online ? 'Online' : 'Offline', g.art, g.gast && 'Gastnetz', g.gesperrt && 'Internet gesperrt', g.neu && g.zufall && 'wechselnde Adresse, meist ein Handy', g.neu && g.mac].filter(Boolean).join(', ')))),
+      g.neu ? el('button.haupt', {onclick: () => sichern(true)}, 'Kenne ich') : wahl, !g.neu && name);
+  };
+  const teil = (titel, l) => l.length > 0 && el('section', null, el('h3', null, titel), ...l.map(zeile));
+  const l = [...netz.geraete].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  dialog.replaceChildren(...[el('div.kopf', null, el('h2', null, 'Geräte im Heimnetz'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
+    netz.fehler && el('p.warnung', null, netz.fehler), fehler,
+    teil('Neu', l.filter(g => g.neu)),
+    l.some(g => g.neu) && el('p.hinweis', null, 'Kennst du ein Gerät nicht, sperre es in der Fritzbox und ändere den WLAN-Schlüssel. HausBlick selbst ändert an der Fritzbox nichts.'),
+    teil('Online', l.filter(g => !g.neu && g.online)), teil('Offline', l.filter(g => !g.neu && !g.online)),
+    el('p.hinweis', null, '„Zeigt, wer da ist“ ist für Handys gedacht. HausBlick zeigt nur, ob das Handy gerade im WLAN ist, und speichert keine Zeiten. Sag den anderen im Haus vorher Bescheid.')].filter(Boolean));
+  dialog.open || dialog.showModal();
+}
+function fritzEinrichten() {
+  dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'Fritzbox verbinden'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
+    el('p.hinweis', null, 'HausBlick bekommt einen eigenen Benutzer in der Fritzbox. Es liest nur und ändert dort nichts.'),
+    el('ol', null, el('li', null, 'Öffne in der Fritzbox „System“, „FRITZ!Box-Benutzer“ und füge einen Benutzer hinzu, zum Beispiel hausblick, mit einem neuen, langen Kennwort.'),
+      el('li', null, 'Schalte nur zwei Rechte ein: „FRITZ!Box Einstellungen“ und „Sprachnachrichten, Faxnachrichten, FRITZ!App Fon und Anrufliste“. Den Zugang aus dem Internet lässt du aus.'),
+      el('li', null, 'Unter „Heimnetz“, „Netzwerk“, „Netzwerkeinstellungen“ muss „Zugriff für Anwendungen zulassen“ eingeschaltet sein.'),
+      el('li', null, 'Für die Anrufanzeige wählst du einmal am Festnetztelefon #96*5* und legst wieder auf.')),
+    formular([{name: 'adresse', text: 'Adresse der Fritzbox', wert: 'fritz.box'}, {name: 'benutzer', text: 'Benutzername'}, {name: 'passwort', text: 'Kennwort', art: 'password'}],
+      'Verbinden', async d => { await ruf('fritz/verbinden', d); await ladeStand(); await geraeteListe(); dialog.scrollTop = 0; }, 'Verbindet …'),
+    el('p.hinweis', null, 'Alle Geräte, die jetzt in der Fritzbox stehen, gelten als bekannt. Gemeldet wird, was ab jetzt dazukommt.'),
+    el('button.still', {onclick: einstellungen}, 'Zurück'));
+  dialog.scrollTop = 0;
+}
+
 /* ---------- Einstellungen ---------- */
 const dialog = $('#dialog');
 function einstellungen() {
@@ -492,6 +571,13 @@ function einstellungen() {
     stand.blink && !stand.handy && el('section', null, el('h3', null, 'Schnelles Klingeln'), el('div.zeile', null,
       el('p.hinweis', null, stand.push.verbunden ? 'Verbunden. Klingeln und Bewegung kommen sofort an.' : stand.push.fehler || (stand.push.an ? 'Verbindung wird aufgebaut …' : 'Noch nicht eingerichtet. Klingeln kommt verspätet an.')),
       stand.push.an ? zwei('Abschalten', 'Wirklich abschalten', async () => { await ruf('push/trennen', {}); leiste('Schnelles Klingeln ist aus.'); }) : el('button.neben', {onclick: pushEinrichten}, 'Einrichten'))),
+    !stand.handy && el('section', null, el('h3', null, 'Fritzbox'),
+      el('div.zeile', null, stand.fritz && netz.fehler ? el('p.fehler', null, netz.fehler) : el('span', null, stand.fritz ? 'Verbunden' : 'Neue Geräte, Ausfälle, wer da ist und Anrufe anzeigen'),
+        stand.fritz ? el('div.reihe', null, el('button.neben', {onclick: () => geraeteListe()}, 'Geräte'), zwei('Trennen', 'Wirklich trennen', async () => { await ruf('fritz/trennen', {}); stand.fritz = false; ladeNetz(); })) : el('button.neben', {onclick: fritzEinrichten}, 'Einrichten')),
+      stand.fritz && [el('label.haken', null, haken('fritzNeu'), 'Neue Geräte im Heimnetz melden'),
+        el('label.haken', null, haken('fritzWeg'), 'Ausfall wichtiger Geräte melden'),
+        el('label.haken', null, haken('fritzAnruf'), 'Anrufe auf dem Festnetz anzeigen'),
+        stand.einstellungen.fritzAnruf && !netz.anrufe && el('p.hinweis', null, 'Für Anrufe wählst du einmal am Festnetztelefon #96*5* und legst wieder auf. Danach dauert es bis zu einer Minute.')]),
     el('section', null, el('h3', null, 'Updates'), el('div.zeile', null, el('span', null, 'Version ' + stand.version),
       el('button.neben', {onclick: async e => { const b = e.target; b.disabled = true; meld.textContent = 'Sucht …'; try { const u = await ruf('update/pruefen'); meld.textContent = u.neu ? '' : 'Du hast die neueste Version.'; if (u.neu) { dialog.close(); updateLeiste(u); } } catch (f) { meld.textContent = f.message; } b.disabled = false; }}, 'Nach Updates suchen')),
       !stand.handy && el('label.haken', null, auto, 'Updates beim Start automatisch einspielen'), meld),
@@ -564,7 +650,7 @@ async function sucheUpdate(beimStart) {
   let u; try { u = await ruf('update/pruefen'); } catch { return; }
   if (!u.neu) return;
   const marke = 'update-' + u.version;
-  const beschaeftigt = esLaeuftLive() || tuerArbeitet || fingerLauf || dialog.open || $('#tasten form') || [...document.querySelectorAll('input')].some(i => i.value && i.type !== 'checkbox');
+  const beschaeftigt = esLaeuftLive() || tuerArbeitet || fingerLauf || dialog.open || $('#tasten form') || [...document.querySelectorAll('input:not([data-fest])')].some(i => i.value && i.type !== 'checkbox');
   if (beimStart && !stand.handy && stand.einstellungen.autoUpdate && !beschaeftigt && !sessionStorage.getItem(marke)) { sessionStorage.setItem(marke, '1'); einspielen(u); }
   else updateLeiste(u);
 }
@@ -578,19 +664,22 @@ async function ladeStand() {
 }
 beschrifte($('#einstellungen'), 'regler', 'Einstellungen');
 beschrifte($('#aktualisieren'), 'neu', 'Aktualisieren');
-$('#einstellungen').onclick = async () => { await ladeStand(); einstellungen(); };
-$('#aktualisieren').onclick = async e => { const b = e.currentTarget; b.disabled = true; b.classList.add('dreht'); await Promise.all([ladeKameras(true), ladeTuer()]); b.disabled = false; b.classList.remove('dreht'); };
+$('#einstellungen').onclick = async () => { await ladeStand(); await ladeNetz(); einstellungen(); };
+$('#aktualisieren').onclick = async e => { const b = e.currentTarget; b.disabled = true; b.classList.add('dreht'); await Promise.all([ladeKameras(true), ladeTuer(), ladeNetz()]); b.disabled = false; b.classList.remove('dreht'); };
 (async () => {
-  new EventSource('/api/alive?key=' + KEY).addEventListener('bewegung', e => { const b = JSON.parse(e.data); bewegung(b.id, b.zeit, b.klingel, b.tuer); });
+  const ereignisse = new EventSource('/api/alive?key=' + KEY);
+  ereignisse.addEventListener('bewegung', e => { const b = JSON.parse(e.data); bewegung(b.id, b.zeit, b.klingel, b.tuer); });
+  ereignisse.addEventListener('netz', () => ladeNetz());
   try { await ladeStand(); } catch (f) { leiste(f.message, el('span')); return; }
   if (stand.blink) { kBereich.replaceChildren(el('p.leer', null, 'Kameras werden geladen …')); ladeKameras(true).then(() => { const q = new URLSearchParams(location.search); if (q.get('ziel') === 'klingel') { history.replaceState(null, '', '/'); tuerBlick(); } else if (q.has('bewegung')) { history.replaceState(null, '', '/'); bewegung(q.get('bewegung'), q.get('zeit'), q.has('klingel'), q.has('tuer')); } }); } else blinkFormular();
   if (stand.switchbot) { tBereich.replaceChildren(el('h2', null, 'Haustür'), el('p.hinweis', null, 'Wird abgefragt …')); ladeTuer(); } else tuerFormular();
+  ladeNetz();
   sucheUpdate(true);
   setInterval(() => { if (!document.hidden) ladeKameras(); }, 60000);
   setInterval(() => { if (!document.hidden) ladeTuer(true); }, 30000);
   setInterval(() => sucheUpdate(false), 6 * 3600e3);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) { ladeKameras(); ladeTuer(); }
+    if (!document.hidden) { ladeKameras(); ladeTuer(); ladeNetz(); }
     else if (stand.handy) kacheln.forEach(k => { if (k.e.classList.contains('live')) k.stopp(); }); // schont Akku und Datenvolumen
   });
 })();

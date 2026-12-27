@@ -16,6 +16,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -55,6 +56,12 @@ type Fake struct {
 	PushAb     int
 	Logins     [][]byte
 	Tuer       string
+	FHosts     []*fritzHost // nachgestellte Fritzbox
+	FRecht     bool
+	FSHA       bool
+	FFehl      int // abgelehnte Anmeldungen
+	FAn        int // Anfragen mit Anmeldung
+	rufC       []net.Conn
 }
 
 var fingerTest = make(chan bool)
@@ -278,6 +285,14 @@ func startFake() *Fake {
 		j(w, 200, map[string]any{"manifest_id": "1", "clips": append([]any{}, f.Clips...)})
 	}))
 	mux.HandleFunc("POST /test/bewegung", func(w http.ResponseWriter, r *http.Request) { f.clip(1, "Einfahrt", "pir", 0) })
+	f.startFritz()
+	mux.HandleFunc("POST /test/fritz/neu", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.FHosts = append(f.FHosts, &fritzHost{IP: "192.168.178.139", MAC: "84:B8:B8:00:00:01", Aktiv: "1", Name: "Tablet-unbekannt", Art: "802.11"})
+		f.mu.Unlock()
+	})
+	mux.HandleFunc("POST /test/fritz/aktiv", func(w http.ResponseWriter, r *http.Request) { f.fritzAktiv(r.FormValue("name"), r.FormValue("an")) })
+	mux.HandleFunc("POST /test/fritz/ruf", func(w http.ResponseWriter, r *http.Request) { f.fritzRuf(r.FormValue("zeile")) })
 	mux.HandleFunc("POST /test/klingel", func(w http.ResponseWriter, r *http.Request) { f.clip(4, "Haustür", "button_press", 0) })
 
 	live := auth(func(w http.ResponseWriter, r *http.Request) {
@@ -500,5 +515,132 @@ func devStart() {
 		}
 		taktCloud, taktPush = time.Second, 5*time.Second
 		taktTuer, taktTuerFlink = 2*time.Second, time.Second
+		taktFritz, wegNach, fortNach, rufNeu = time.Second, 3*time.Second, 5*time.Second, 2*time.Second
+	}
+}
+
+/* ---------- Nachgestellte Fritzbox ---------- */
+
+func (f *Fake) startFritz() {
+	fritzErlaubt = func(ip net.IP) bool { return ip.IsLoopback() }
+	f.FRecht = true
+	g := func(n int, name, art, aktiv string) *fritzHost {
+		return &fritzHost{IP: fmt.Sprint("192.168.178.", n), MAC: fmt.Sprintf("50:57:9C:00:00:%02X", n), Name: name, Art: art, Aktiv: aktiv}
+	}
+	f.FHosts = []*fritzHost{g(20, "Blink-Hub", "802.11", "1"), g(21, "SwitchBot-Hub-Mini-D3", "802.11", "1"), g(22, "FRITZ!Box 7590", "802.11", "1"),
+		g(23, "Handy-Benjamin", "802.11", "1"), g(24, "Handy-Martina", "802.11", "0"), g(25, "PS5 & Co", "Ethernet", "1"), g(26, "Blink-Kamera-Keller", "", "0")}
+	f.FHosts[3].MAC = "FE:BF:BA:00:00:01"
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	_, fritzPort, _ = net.SplitHostPort(srv.Listener.Addr().String())
+	nonce := "N1"
+	angemeldet := func(w http.ResponseWriter, r *http.Request) bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		alg := "MD5"
+		kopf := []string{`Digest realm="HTTPS Access",nonce="` + nonce + `",algorithm=MD5,qop="auth"`}
+		if f.FSHA {
+			alg, kopf = "SHA-256", append(kopf, `Digest realm="HTTPS Access",nonce="`+nonce+`",algorithm=SHA-256,qop="auth,auth-int"`)
+		}
+		a := r.Header.Get("Authorization")
+		if a != "" {
+			f.FAn++
+			_, cn, _ := strings.Cut(a, `cnonce="`)
+			cn, _, _ = strings.Cut(cn, `"`)
+			if a == digest([]string{`Digest realm="HTTPS Access",nonce="` + nonce + `",algorithm=` + alg + `,qop="auth"`}, "hausblick", "richtig", r.Method, r.URL.RequestURI(), cn) {
+				return true
+			}
+			f.FFehl++
+		}
+		w.Header()["Www-Authenticate"] = kopf
+		w.WriteHeader(401)
+		return false
+	}
+	antwort := func(w http.ResponseWriter, r *http.Request, feld, wert string) {
+		_, akt, _ := strings.Cut(r.Header.Get("SOAPAction"), "#")
+		var b strings.Builder
+		xml.EscapeText(&b, []byte(wert))
+		fmt.Fprintf(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:%sResponse xmlns:u="x"><%s>%s</%s></u:%sResponse></s:Body></s:Envelope>`, akt, feld, b.String(), feld, akt)
+	}
+	mux.HandleFunc("POST /upnp/control/hosts", func(w http.ResponseWriter, r *http.Request) {
+		if !angemeldet(w, r) {
+			return
+		}
+		f.mu.Lock()
+		recht := f.FRecht
+		f.mu.Unlock()
+		if !recht {
+			w.WriteHeader(500)
+			fmt.Fprint(w, `<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>606</errorCode><errorDescription>Action Not Authorized</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
+			return
+		}
+		antwort(w, r, "NewX_AVM-DE_HostListPath", "/devicehostlist.lua?sid=abc&x=1")
+	})
+	mux.HandleFunc("GET /devicehostlist.lua", func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("sid") != "abc" || r.FormValue("x") != "1" {
+			w.WriteHeader(403)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		fmt.Fprint(w, `<?xml version="1.0" encoding="utf-8"?><List>`)
+		for i, h := range f.FHosts {
+			var n strings.Builder
+			xml.EscapeText(&n, []byte(h.Name))
+			fmt.Fprintf(w, `<Item><Index>%d</Index><IPAddress>%s</IPAddress><MACAddress>%s</MACAddress><Active>%s</Active><HostName>%s</HostName><InterfaceType>%s</InterfaceType><X_AVM-DE_Port>0</X_AVM-DE_Port><X_AVM-DE_Speed>72</X_AVM-DE_Speed><X_AVM-DE_Guest>0</X_AVM-DE_Guest><X_AVM-DE_VPN>0</X_AVM-DE_VPN><X_AVM-DE_Disallow>%s</X_AVM-DE_Disallow></Item>`, i+1, h.IP, h.MAC, h.Aktiv, n.String(), h.Art, h.Gesperrt)
+		}
+		fmt.Fprint(w, `<Item><Index>99</Index><IPAddress>192.168.178.201</IPAddress><MACAddress></MACAddress><Active>0</Active><HostName>VPN</HostName><X_AVM-DE_VPN>1</X_AVM-DE_VPN></Item></List>`)
+	})
+	mux.HandleFunc("POST /upnp/control/x_contact", func(w http.ResponseWriter, r *http.Request) {
+		if !angemeldet(w, r) {
+			return
+		}
+		if strings.HasSuffix(r.Header.Get("SOAPAction"), "GetPhonebookList") {
+			antwort(w, r, "NewPhonebookList", "0")
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		if xmlFeld(b, "NewPhonebookID") != "0" {
+			w.WriteHeader(500)
+			return
+		}
+		antwort(w, r, "NewPhonebookURL", "http://192.168.178.1:49000/phonebook.lua?sid=abc&pbid=0")
+	})
+	mux.HandleFunc("GET /phonebook.lua", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<?xml version="1.0" encoding="utf-8"?><phonebooks><phonebook name="Telefonbuch"><contact><category>0</category><person><realName>Oma &amp; Opa</realName></person><telephony nid="2"><number type="home" id="0">+49 5732 111222</number><number type="mobile" id="1">333444</number></telephony></contact></phonebook></phonebooks>`)
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	_, fritzRufPort, _ = net.SplitHostPort(ln.Addr().String())
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			f.mu.Lock()
+			f.rufC = append(f.rufC, c)
+			f.mu.Unlock()
+		}
+	}()
+}
+
+func (f *Fake) fritzAktiv(name, an string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, h := range f.FHosts {
+		if h.Name == name {
+			h.Aktiv = an
+		}
+	}
+}
+
+func (f *Fake) fritzRuf(z string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.rufC {
+		fmt.Fprint(c, z+"\r\n")
 	}
 }

@@ -15,7 +15,7 @@ h1,h2,h3,p,dl,dd{margin:0}
 h1,h2,h3{font-weight:600;line-height:1.3}
 svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
 
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:12px;padding:0 16px;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;background:transparent;transition:background-color .12s}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--text);outline-offset:2px}
@@ -46,7 +46,8 @@ h1{font-size:19px;display:flex;align-items:center;gap:10px}
 #leiste{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;max-width:min(680px,92vw);display:flex;align-items:center;gap:16px;padding:10px 12px 10px 18px;min-height:52px;background:var(--hoch);border-radius:16px;box-shadow:0 12px 32px rgba(0,0,0,.45)}
 #leiste button{background:var(--text);color:var(--grund);font-weight:600;height:34px}
 
-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 372px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 372px;grid-template-rows:minmax(0,1fr) auto}
+#kameras{grid-row:1/3}
 #kameras{overflow:auto;scrollbar-color:var(--hoch) transparent;padding:4px 12px 24px 24px;display:grid;gap:24px 20px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-content:start;grid-auto-rows:max-content}
 #kameras:has(.karte,.leer){align-content:center;justify-items:center;grid-template-columns:1fr}
 
@@ -127,6 +128,32 @@ input.pin{font-size:22px;letter-spacing:.35em;text-align:center;height:54px}
 .karte h2{font-size:20px}
 .karte form .haupt{height:48px;margin-top:4px}
 
+/* Heimnetz (Fritzbox) */
+#netz{background:var(--flaeche);border-radius:24px;margin:-8px 24px 24px 12px;padding:18px 24px 20px;max-height:42vh;overflow:auto;scrollbar-color:var(--hoch) transparent;display:flex;flex-direction:column;gap:10px}
+#netz .zeile{min-height:0}
+#netz h2{font-size:16px;font-weight:500;color:var(--leise)}
+#netz .zeile .still{height:34px;margin-right:-12px;padding:0 12px}
+.leute{display:flex;flex-wrap:wrap;gap:6px 18px}
+.punkt{display:flex;align-items:center;gap:9px;min-width:0}
+.punkt::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--hoeher);flex:none}
+.punkt.an::before{background:var(--gut)}
+.punkt.weg::before{background:var(--achtung)}
+.leute .punkt:not(.an){color:var(--leise)}
+#netz .neues{background:var(--achtung);color:#1d1503;font-weight:600}
+#meldung{position:fixed;left:50%;top:80px;transform:translateX(-50%);z-index:6;width:max-content;max-width:min(680px,92vw);display:flex;align-items:center;gap:12px;padding:10px 12px 10px 18px;min-height:56px;background:var(--achtung);color:#1d1503;border-radius:16px;box-shadow:0 12px 32px rgba(0,0,0,.45)}
+#meldung.anruf,#meldung.da{background:var(--text);color:var(--grund)}
+#meldung p{line-height:1.35;overflow-wrap:anywhere}
+#meldung small{display:block;font-size:13px}
+#meldung b{font-weight:600}
+#meldung button{background:rgba(10,20,25,.12);height:36px;font-weight:600}
+#meldung button:hover{background:rgba(10,20,25,.22)}
+#meldung :focus-visible{outline-color:var(--grund)}
+.geraet{display:flex;align-items:center;gap:12px;min-height:46px;flex-wrap:wrap}
+.geraet>.punkt{flex:1 1 220px}
+.geraet .titel h4{margin:0;font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.geraet select{background:var(--hoch);border:0;border-radius:10px;height:36px;padding:0 10px;max-width:100%}
+.geraet input:not([type=checkbox]){flex:1 0 100%;height:40px}
+
 /* Einstellungen */
 dialog{border:0;border-radius:24px;scrollbar-color:var(--hoch) transparent;padding:0 28px 28px;width:min(600px,94vw);max-height:90vh;overflow:auto;background:var(--flaeche);color:var(--text);box-shadow:0 24px 64px rgba(0,0,0,.5)}
 dialog::backdrop{background:rgba(4,9,12,.7)}
@@ -147,7 +174,7 @@ dialog>.hinweis,dialog>ol,dialog>.reihe{margin-top:18px}
 .haken input:checked{background:#2f8f63}
 .haken input:checked::before{transform:translateX(18px)}
 
-@media(max-width:860px){#uebersicht{display:none}main{display:block;overflow:auto}#kameras{grid-template-columns:1fr;overflow:visible}#kameras{padding:4px 20px 20px}#tuer{margin:0 20px 20px}}
+@media(max-width:860px){#netz{margin:0 20px 20px;max-height:none}#uebersicht{display:none}main{display:block;overflow:auto}#kameras{grid-template-columns:1fr;overflow:visible}#kameras{padding:4px 20px 20px}#tuer{margin:0 20px 20px}}
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
 
 /* Handy-App: Haustür zuerst, bei laufendem Livebild das Bild oben und die Tür direkt darunter */

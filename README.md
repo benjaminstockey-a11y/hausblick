@@ -2,6 +2,7 @@
 
 Windows-Programm: Livebilder der eigenen Blink-Kameras ansehen und das SwitchBot-Türschloss ver- und entriegeln.
 
+- **Fritzbox (nur Windows):** meldet neue Geräte und Ausfälle im Heimnetz, zeigt, welche Handys im WLAN sind, und Anrufe auf dem Festnetz. HausBlick liest nur. Es braucht einen eigenen Fritzbox-Benutzer und für Anrufe den Anrufmonitor (`#96*5*` am Telefon).
 - **Installieren:** `HausBlick-Setup.exe` starten. Keine Administratorrechte nötig.
 - **Handy (Android 11 oder neuer):** `HausBlick.apk` aus dem Release „Handy-App“ installieren.
 - **Zugangsdaten** liegen mit der Windows-Datenschutzfunktion (DPAPI) verschlüsselt in `%APPDATA%\HausBlick`, auf dem Handy mit einem Schlüssel aus dem Android-Schlüsselspeicher. Im Quellcode stehen keine Zugangsdaten.

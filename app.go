@@ -34,7 +34,9 @@ type app struct {
 	quit        chan struct{}
 	waechter    *Waechter
 	push        *Push
-	startGeheim string // nur Handy: Zugang zur Oberfläche
+	fritz       *Fritz
+	geoeffnet   time.Time // zuletzt von selbst ein Fenster geöffnet
+	startGeheim string    // nur Handy: Zugang zur Oberfläche
 	hoerer      map[chan Bewegung]bool
 	flinkBis    time.Time // bis dahin den Türsensor häufiger abfragen
 	standID     string    // letzte Antwort des Türschlosses
@@ -52,6 +54,7 @@ func newApp() *app {
 	a.waechter = newWaechter(a.blink, a.bewegung)
 	a.push = newPush(st, a.waechter)
 	a.waechter.push = a.push.istVerbunden
+	a.fritz = newFritz(st, a.zeigen)
 	return a
 }
 
@@ -82,6 +85,7 @@ func runApp(relaunch, still bool) {
 	go a.waechter.lauf(ctx, func() bool { return loadSettings().wacht() && a.st.get().Blink != nil })
 	go a.tuerLauf(ctx)
 	go a.push.lauf(ctx, func() bool { return loadSettings().wacht() })
+	go a.fritz.lauf(ctx)
 	if !relaunch && !still { // nach einem Update lädt sich das offene Fenster selbst neu
 		openWindow(url())
 	}
@@ -110,7 +114,7 @@ func (a *app) watchLifetime() {
 			bleibt := loadSettings()
 			ende := ohne >= 90 || (!a.hadOne && time.Since(a.started) > 5*time.Minute)
 			a.mu.Unlock()
-			if ende && !(bleibt.Hintergrund && (bleibt.wacht() || bleibt.tuerLive())) {
+			if ende && !(bleibt.Hintergrund && (bleibt.wacht() || bleibt.tuerLive() || a.fritz.an())) {
 				a.shutdown()
 				return
 			}
@@ -162,6 +166,7 @@ func (a *app) routes() http.Handler {
 		})
 	}
 	a.handyWege(mux)
+	a.fritzWege(mux)
 	mux.HandleFunc("GET /api/alive", a.mit(a.handleAlive))
 	mux.HandleFunc("GET /api/stand", a.json(func(r *http.Request) (any, error) {
 		g := a.st.get()
@@ -170,7 +175,7 @@ func (a *app) routes() http.Handler {
 			email = g.Blink.Email
 		}
 		return map[string]any{"handy": istHandy, "version": Version, "updates": RepoOwner != "", "blink": g.Blink != nil, "email": email,
-			"switchbot": g.SBToken != "", "push": a.push.stand(), "finger": g.Finger, "einstellungen": loadSettings()}, nil
+			"switchbot": g.SBToken != "", "push": a.push.stand(), "fritz": a.fritz.an(), "finger": g.Finger, "einstellungen": loadSettings()}, nil
 	}))
 	mux.HandleFunc("POST /api/einstellungen", a.json(func(r *http.Request) (any, error) {
 		var e Einstellungen
@@ -383,6 +388,11 @@ func (a *app) handleAlive(w http.ResponseWriter, r *http.Request) {
 	a.hadOne = true
 	a.hoerer[neu] = true
 	a.mu.Unlock()
+	netz := make(chan bool, 1)
+	a.fritz.mu.Lock()
+	a.fritz.hoerer[netz] = true
+	a.fritz.mu.Unlock()
+	defer func() { a.fritz.mu.Lock(); delete(a.fritz.hoerer, netz); a.fritz.mu.Unlock() }()
 	defer func() { a.mu.Lock(); a.clients--; delete(a.hoerer, neu); a.mu.Unlock() }()
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
@@ -401,6 +411,8 @@ func (a *app) handleAlive(w http.ResponseWriter, r *http.Request) {
 		case b := <-neu:
 			j, _ := json.Marshal(b)
 			text = "event: bewegung\ndata: " + string(j) + "\n\n"
+		case <-netz:
+			text = "event: netz\ndata: 1\n\n"
 		case <-t.C:
 		}
 	}
