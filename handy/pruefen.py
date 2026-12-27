@@ -16,12 +16,15 @@ class Seite:
             time.sleep(.5)
         self.ws = websocket.create_connection(l[0]["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
         self.n = 0
-    def js(self, x):
+    def js(self, x, versuch=0):
         self.n += 1
         self.ws.send(json.dumps({"id": self.n, "method": "Runtime.evaluate", "params": {"expression": x, "returnByValue": True, "awaitPromise": True, "userGesture": True}}))
         while True:
             a = json.loads(self.ws.recv())
             if a.get("id") == self.n:
+                if "error" in a: # Seite wird gerade neu geladen
+                    if versuch > 10: raise RuntimeError(str(a["error"]))
+                    time.sleep(1); return self.js(x, versuch + 1)
                 r = a["result"]
                 if "exceptionDetails" in r: raise RuntimeError(json.dumps(r["exceptionDetails"])[:600])
                 return r["result"].get("value")
@@ -123,4 +126,5 @@ print("nach Neustart:", g.js("JSON.stringify([stand.email||'', stand.switchbot, 
 assert g.js("stand.email") == "t@e.de" and g.js("stand.finger"), "Anmeldung nicht gespeichert"
 bild("neustart")
 print("Kacheldienst:", "TuerKachel" in adb("shell", "dumpsys", "package", PAKET))
+print("Kernabbrüche:", len(re.findall(r"Wache:|unerwartet", log())))
 print("ALLES GUT")

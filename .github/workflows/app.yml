@@ -41,7 +41,7 @@ jobs:
           sleep 20; tail -20 emu.log; emulator -list-avds
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { cat emu.log; exit 1; }
           adb shell settings put global window_animation_scale 0
-          sleep 15
+          sleep 75 # nach dem Start tauscht Android noch Systempakete aus und beendet dabei Apps
           python3 handy/pruefen.py test.apk
       - name: Geprüften Rohbau zum Signieren bereitlegen
         if: github.ref == 'refs/heads/main'
