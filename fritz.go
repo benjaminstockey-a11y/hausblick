@@ -41,6 +41,7 @@ var (
 	fritzPause   = 10 * time.Minute
 	rufNeu       = time.Minute
 	taktMesh     = 2 * time.Minute
+	riegelPruef  = 3 * time.Second
 	// „fritz.box“ gibt es auch im Internet. Verbunden wird deshalb nur mit Adressen im eigenen Netz.
 	fritzErlaubt = func(ip net.IP) bool { return ip.IsPrivate() }
 )
@@ -794,12 +795,12 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 		f.geaendert()
 	}
 	f.mu.Unlock()
-	if personWar && !personDa && e.FritzGehen {
+	if personWar && !personDa && (e.FritzGehen || e.FritzRiegel) {
 		f.wg.Add(1)
 		go func() {
 			defer f.wg.Done()
 			if l := f.offenes(); len(l) > 0 && f.an() {
-				logf("Fritzbox: Erinnerung beim Weggehen")
+				logf("Fritzbox: Meldung beim Weggehen")
 				f.melde("gehen", "Kein ausgewähltes Handy ist mehr im WLAN. "+strings.Join(l, " "))
 			}
 		}()
@@ -1144,10 +1145,10 @@ func (a *app) fritzWege(mux *http.ServeMux) {
 	}))
 }
 
-// vergessen sieht nach, ob beim Weggehen etwas offen geblieben ist. Geschaltet wird nichts.
+// vergessen sieht nach, ob beim Weggehen etwas offen geblieben ist, und verriegelt auf Wunsch die Haustür.
 func (a *app) vergessen() (l []string) {
-	g := a.st.get()
-	if g.Blink != nil {
+	g, e := a.st.get(), loadSettings()
+	if g.Blink != nil && e.FritzGehen {
 		if _, err := a.blink.kameras(true); err == nil {
 			n, _ := a.blink.systeme()
 			if slices.ContainsFunc(n, func(n Netz) bool { return !n.Scharf }) {
@@ -1156,15 +1157,48 @@ func (a *app) vergessen() (l []string) {
 		}
 	}
 	if g.SBToken != "" {
-		if st, err := a.tuerStand(); err == nil {
-			if st.Tuer == "offen" && loadSettings().Tuersensor {
-				l = append(l, "Die Haustür steht offen.")
-			} else if st.Zustand == "offen" || st.Zustand == "falle" || st.Zustand == "klemmt" {
-				l = append(l, "Die Haustür ist nicht verriegelt.")
+		st, err := a.tuerStand()
+		unverriegelt := st.Zustand == "offen" || st.Zustand == "falle"
+		switch {
+		case err != nil:
+			if e.FritzRiegel {
+				l = append(l, "Der Zustand der Haustür ist nicht abrufbar, sie wurde nicht verriegelt.")
 			}
+		case st.Tuer == "offen" && e.Tuersensor:
+			l = append(l, "Die Haustür steht offen.")
+		case st.Zustand == "klemmt":
+			l = append(l, "Das Schloss der Haustür klemmt.")
+		case !unverriegelt:
+		case !e.FritzRiegel:
+			l = append(l, "Die Haustür ist nicht verriegelt.")
+		case st.Tuer != "zu" || !e.Tuersensor: // Riegel nie in eine offene Tür fahren
+			l = append(l, "Die Haustür ist nicht verriegelt. Ohne Türsensor weiß HausBlick nicht, ob sie zu ist, und verriegelt sie nicht selbst.")
+		case a.riegelVor():
+			l = append(l, "HausBlick hat die Haustür verriegelt.")
+		default:
+			l = append(l, "HausBlick wollte die Haustür verriegeln, das Schloss meldet aber nicht „verriegelt“.")
 		}
 	}
 	return
+}
+
+// riegelVor verriegelt die Haustür und wartet, bis das Schloss es bestätigt.
+func (a *app) riegelVor() bool {
+	l, err := a.schloesser()
+	if err != nil || len(l) == 0 {
+		return false
+	}
+	g := a.st.get()
+	if a.sb.befehl(g.SBToken, g.SBSecret, l[0].ID, "lock") != nil {
+		return false
+	}
+	for range 7 {
+		time.Sleep(riegelPruef)
+		if st, err := a.tuerStand(); err == nil && st.Zustand == "zu" {
+			return true
+		}
+	}
+	return false
 }
 
 // zeigen holt das Fenster nach vorn. Ist keins offen, öffnet es eins; die Meldung liegt dort schon bereit.

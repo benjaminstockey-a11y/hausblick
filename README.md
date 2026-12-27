@@ -2,7 +2,7 @@
 
 Windows-Programm: Livebilder der eigenen Blink-Kameras ansehen und das SwitchBot-Türschloss ver- und entriegeln.
 
-- **Fritzbox (nur Windows):** meldet neue Geräte und Ausfälle im Heimnetz, zeigt, welche Handys im WLAN sind, und Anrufe auf dem Festnetz. Es zeigt, an welcher Box oder welchem Repeater ein Gerät hängt, und erinnert, wenn das letzte Handy das WLAN verlässt und Blink unscharf oder die Haustür nicht verriegelt ist. HausBlick liest nur; einzige Ausnahme ist die Internetsperre eines Geräts, und die nur mit PIN oder Fingerabdruck. Es braucht einen eigenen Fritzbox-Benutzer und für Anrufe den Anrufmonitor (`#96*5*` am Telefon).
+- **Fritzbox (nur Windows):** meldet neue Geräte und Ausfälle im Heimnetz, zeigt, welche Handys im WLAN sind, und Anrufe auf dem Festnetz. Es zeigt, an welcher Box oder welchem Repeater ein Gerät hängt, und erinnert, wenn das letzte Handy das WLAN verlässt und Blink unscharf oder die Haustür nicht verriegelt ist. Auf Wunsch verriegelt es dabei die Haustür, aber nur, wenn der Türsensor sie als geschlossen meldet. An der Fritzbox liest HausBlick nur; einzige Ausnahme ist die Internetsperre eines Geräts, und die nur mit PIN oder Fingerabdruck. Es braucht einen eigenen Fritzbox-Benutzer und für Anrufe den Anrufmonitor (`#96*5*` am Telefon).
 - **Installieren:** `HausBlick-Setup.exe` starten. Keine Administratorrechte nötig.
 - **Handy (Android 11 oder neuer):** `HausBlick.apk` aus dem Release „Handy-App“ installieren.
 - **Zugangsdaten** liegen mit der Windows-Datenschutzfunktion (DPAPI) verschlüsselt in `%APPDATA%\HausBlick`, auf dem Handy mit einem Schlüssel aus dem Android-Schlüsselspeicher. Im Quellcode stehen keine Zugangsdaten.

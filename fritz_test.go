@@ -309,6 +309,12 @@ func TestFritzWeggehen(t *testing.T) {
 			return p.geraet("Handy-Benjamin").Online == (an == "1") && p.geraet("Handy-Martina").Online == (an == "1")
 		})
 	}
+	riegel := func(an bool) {
+		e := loadSettings()
+		e.FritzRiegel = an
+		p.muss("POST", "/api/einstellungen", e)
+	}
+	riegel(false)
 	setze("unlocked", "closed", true)
 	f.fritzAktiv("Handy-Martina", "0")
 	warteBis(t, "eine weg", func() bool { return !p.geraet("Handy-Martina").Online })
@@ -338,6 +344,28 @@ func TestFritzWeggehen(t *testing.T) {
 		t.Fatalf("Alles zu, trotzdem erinnert: %+v", m)
 	}
 	gehen("1")
+	riegelPruef = 20 * time.Millisecond
+	t.Cleanup(func() { riegelPruef = 3 * time.Second })
+	riegel(true)
+	schloss := func() string { f.mu.Lock(); defer f.mu.Unlock(); return f.Lock }
+	for _, x := range []struct{ tuer, text, danach string }{
+		{"closed", "HausBlick hat die Haustür verriegelt.", "lock"},
+		{"opened", "Die Haustür steht offen.", "unlocked"},
+		{"", "Die Haustür ist nicht verriegelt. Ohne Türsensor weiß HausBlick nicht, ob sie zu ist, und verriegelt sie nicht selbst.", "unlocked"},
+	} {
+		setze("unlocked", x.tuer, false)
+		time.Sleep(100 * time.Millisecond)
+		if schloss() != "unlocked" {
+			t.Fatal("verriegelt, obwohl jemand da ist")
+		}
+		gehen("0")
+		warteBis(t, x.text, func() bool { m := p.fritz().Meldungen; return len(m) == 1 && m[0].Text == vorn+x.text })
+		if schloss() != x.danach {
+			t.Fatal(x.text, schloss())
+		}
+		gehen("1")
+	}
+	riegel(false)
 	setze("unlocked", "closed", true)
 	e := loadSettings()
 	e.FritzGehen = false

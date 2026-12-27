@@ -518,7 +518,7 @@ async function geraeteListe() {
     teil('Neu', l.filter(g => g.neu)),
     l.some(g => g.neu) && el('p.hinweis', null, 'Kennst du ein Gerät nicht, sperre es und ändere danach den WLAN-Schlüssel. Die Sperre nimmt ihm nur das Internet, im WLAN bleibt es angemeldet.'),
     teil('Online', l.filter(g => !g.neu && g.online)), teil('Offline', l.filter(g => !g.neu && !g.online)),
-    el('p.hinweis', null, '„Zeigt, wer da ist“ ist für Handys gedacht. HausBlick zeigt nur, ob das Handy gerade im WLAN ist, und speichert keine Zeiten. Sag den anderen im Haus vorher Bescheid.')].filter(Boolean));
+    el('p.hinweis', null, '„Zeigt, wer da ist“ ist für Handys gedacht. HausBlick zeigt, ob das Handy gerade im WLAN ist, und verriegelt auf Wunsch die Haustür, wenn keins mehr da ist. Zeiten speichert es nicht. Sag den anderen im Haus vorher Bescheid.')].filter(Boolean));
   dialog.open || dialog.showModal();
 }
 function sperren(g) {
@@ -588,6 +588,7 @@ function einstellungen() {
         stand.fritz ? el('div.reihe', null, el('button.neben', {onclick: () => geraeteListe()}, 'Geräte'), zwei('Trennen', 'Wirklich trennen', async () => { await ruf('fritz/trennen', {}); stand.fritz = false; ladeNetz(); })) : el('button.neben', {onclick: fritzEinrichten}, 'Einrichten')),
       stand.fritz && [el('label.haken', null, haken('fritzNeu'), 'Neue Geräte im Heimnetz melden'),
         el('label.haken', null, haken('fritzWeg'), 'Ausfall wichtiger Geräte melden'),
+        stand.switchbot && el('label.haken', null, haken('fritzRiegel'), 'Haustür verriegeln, wenn alle ausgewählten Handys 5 Minuten nicht im WLAN sind'),
         el('label.haken', null, haken('fritzGehen'), 'Erinnern, wenn das letzte Handy das WLAN verlässt und Blink unscharf oder die Haustür nicht verriegelt ist'),
         el('label.haken', null, haken('fritzAnruf'), 'Anrufe auf dem Festnetz anzeigen'),
         stand.einstellungen.fritzAnruf && !netz.anrufe && el('p.hinweis', null, 'Für Anrufe wählst du einmal am Festnetztelefon #96*5* und legst wieder auf. Danach dauert es bis zu einer Minute.')]),

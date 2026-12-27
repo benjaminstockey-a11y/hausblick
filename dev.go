@@ -519,6 +519,7 @@ func devStart() {
 		taktCloud, taktPush = time.Second, 5*time.Second
 		taktTuer, taktTuerFlink = 2*time.Second, time.Second
 		taktFritz, wegNach, fortNach, rufNeu, taktMesh = time.Second, 3*time.Second, 5*time.Second, 2*time.Second, 2*time.Second
+		riegelPruef = time.Second
 	}
 }
 
