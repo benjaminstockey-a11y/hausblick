@@ -122,6 +122,7 @@ class Kachel {
     this.marke?.remove();
     this.sicht.append(this.marke = el('span.zeichen' + (this.zeit ? '.bewegt' : ''), null, this.zeit ? 'Live, ' + (this.klingel ? 'geklingelt um ' : this.tuer ? 'Tür geöffnet um ' : 'Bewegung um ') + this.zeit : 'Live'));
   }
+  erkannt(namen) { if (this.marke) this.marke.textContent = namen.join(' und ') + ' erkannt'; }
   pause(text, ohneTon) {
     this.lage(el('p', null, text), el('div', null, el('button.haupt', {onclick: () => this.live(ohneTon)}, 'Weiter ansehen'), el('button.neben', {onclick: () => this.stopp()}, 'Schließen')));
   }
@@ -149,7 +150,7 @@ class Kachel {
       if (!lief) return this.fehler(new Error('Von der Kamera kam kein Bild. Versuch es noch einmal.'));
       this.pause('Die Übertragung ist beendet. Blink begrenzt Livebilder auf etwa 5 Minuten.', ohneTon);
     };
-    this.video.onplaying = () => { if (lauf !== this.lauf) return; lief = true; this.lage(); this.voll.hidden = false; this.ton.hidden = !!ohneTon; this.tonText(); if (!this.marke) { this.markieren(); if (this.vonSelbst) this.frist(); } if (this.klingel) fingerBeimKlingeln(this); };
+    this.video.onplaying = () => { if (lauf !== this.lauf) return; lief = true; this.lage(); this.voll.hidden = false; this.ton.hidden = !!ohneTon; this.tonText(); if (!this.marke) { this.markieren(); if (this.vonSelbst) this.frist(); } if (this.klingel) fingerBeimKlingeln(this); if (!this.erkennt) { this.erkennt = true; erkenneAnTuer(this).finally(() => { this.erkennt = false; }); } };
     this.player.on(mpegts.Events.LOADING_COMPLETE, ende);
     this.player.on(mpegts.Events.ERROR, (art, was) => {
       if (lauf !== this.lauf) return;
@@ -583,6 +584,7 @@ function einstellungen() {
     stand.blink && !stand.handy && el('section', null, el('h3', null, 'Schnelles Klingeln'), el('div.zeile', null,
       el('p.hinweis', null, stand.push.verbunden ? 'Verbunden. Klingeln und Bewegung kommen sofort an.' : stand.push.fehler || (stand.push.an ? 'Verbindung wird aufgebaut …' : 'Noch nicht eingerichtet. Klingeln kommt verspätet an.')),
       stand.push.an ? zwei('Abschalten', 'Wirklich abschalten', async () => { await ruf('push/trennen', {}); leiste('Schnelles Klingeln ist aus.'); }) : el('button.neben', {onclick: pushEinrichten}, 'Einrichten'))),
+    !stand.handy && el('section', null, el('h3', null, 'Bekannte Gesichter'), el('div.zeile', null, el('span', null, stand.einstellungen.gesicht ? 'Eingeschaltet' : 'Ansagen, wer an der Haustür ist'), el('button.neben', {onclick: () => gesichterDialog()}, 'Einrichten'))),
     !stand.handy && el('section', null, el('h3', null, 'Fritzbox'),
       el('div.zeile', null, stand.fritz && netz.fehler ? el('p.fehler', null, netz.fehler) : el('span', null, stand.fritz ? 'Verbunden' : 'Neue Geräte, Ausfälle, wer da ist und Anrufe anzeigen'),
         stand.fritz ? el('div.reihe', null, el('button.neben', {onclick: () => geraeteListe()}, 'Geräte'), zwei('Trennen', 'Wirklich trennen', async () => { await ruf('fritz/trennen', {}); stand.fritz = false; ladeNetz(); })) : el('button.neben', {onclick: fritzEinrichten}, 'Einrichten')),

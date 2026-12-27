@@ -21,6 +21,7 @@ type Geheim struct {
 	HardwareID string       `json:"hardwareId,omitempty"`
 	Push       *PushDaten   `json:"push,omitempty"`
 	Fritz      *FritzZugang `json:"fritz,omitempty"`
+	Ansage     *Ansage      `json:"ansage,omitempty"`
 	SBToken    string       `json:"sbToken,omitempty"`
 	SBSecret   string       `json:"sbSecret,omitempty"`
 	Finger     bool         `json:"finger,omitempty"`
@@ -148,6 +149,8 @@ type Einstellungen struct {
 	FritzNeu     bool     `json:"fritzNeu"`     // neue Geräte im Heimnetz melden
 	FritzWeg     bool     `json:"fritzWeg"`     // Ausfall gewählter Geräte melden
 	FritzAnruf   bool     `json:"fritzAnruf"`   // Anrufe auf dem Festnetz anzeigen
+	Gesicht      bool     `json:"gesicht"`      // bekannte Gesichter an der Haustür erkennen
+	GesichtTon   bool     `json:"gesichtTon"`   // Namen über den Laptop ansagen
 	FritzRiegel  bool     `json:"fritzRiegel"`  // Haustür verriegeln, wenn das letzte ausgewählte Handy das WLAN verlässt
 	FritzGehen   bool     `json:"fritzGehen"`   // erinnern, wenn beim Weggehen Blink unscharf oder die Tür offen ist
 }
@@ -157,7 +160,7 @@ func (e Einstellungen) tuerLive() bool { return e.TuerLive && e.Tuersensor }
 
 func settingsPath() string { return filepath.Join(dataDir(), "einstellungen.json") }
 func loadSettings() Einstellungen {
-	e := Einstellungen{AutoUpdate: true, Bewegung: true, Klingel: true, Tuersensor: true, TuerLive: true, FingerSofort: true, FritzNeu: true, FritzWeg: true, FritzAnruf: true, FritzGehen: true, FritzRiegel: true}
+	e := Einstellungen{AutoUpdate: true, Bewegung: true, Klingel: true, Tuersensor: true, TuerLive: true, FingerSofort: true, FritzNeu: true, FritzWeg: true, FritzAnruf: true, FritzGehen: true, FritzRiegel: true, GesichtTon: true}
 	if b, err := os.ReadFile(settingsPath()); err == nil {
 		_ = json.Unmarshal(b, &e)
 	}

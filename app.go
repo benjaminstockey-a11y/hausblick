@@ -146,7 +146,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' blob:; worker-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
 			if !a.darfStarten(r) {
 				http.Error(w, "forbidden", http.StatusForbidden)
@@ -168,6 +168,7 @@ func (a *app) routes() http.Handler {
 	}
 	a.handyWege(mux)
 	a.fritzWege(mux)
+	a.gesichtWege(mux)
 	mux.HandleFunc("GET /api/alive", a.mit(a.handleAlive))
 	mux.HandleFunc("GET /api/stand", a.json(func(r *http.Request) (any, error) {
 		g := a.st.get()
