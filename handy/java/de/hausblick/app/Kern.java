@@ -161,6 +161,8 @@ final class Kern {
         }
     }
 
+    void auffrischen() { heim.auffrischen(); }
+
     void ereignis(String art, String text, boolean ok) {
         if (gewollt) return;
         ereignisse.execute(() -> { // der Reihe nach und nicht im Hauptfaden schreiben

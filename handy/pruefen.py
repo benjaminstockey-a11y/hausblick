@@ -90,6 +90,7 @@ adb("shell", "pm", "grant", PAKET, "android.permission.POST_NOTIFICATIONS")
 adb("shell", "dumpsys", "deviceidle", "whitelist", "+" + PAKET)
 g.js("ruf('handy/wache', {an: true})"); time.sleep(2)
 warte("Wachdienst", lambda: "isForeground=true" in adb("shell", "dumpsys", "activity", "services", PAKET)); print("Wache läuft im Vordergrunddienst")
+assert "act=takt" in adb("shell", "dumpsys", "alarm") or "*walarm*:takt" in adb("shell", "dumpsys", "alarm"), "Wecker fehlt"
 adb("shell", "input", "keyevent", "BACK"); adb("shell", "input", "keyevent", "HOME"); time.sleep(2)
 def hinweise(): return re.findall(r"android\.(?:bigText|text)=String \((.*)\)", adb("shell", "dumpsys", "notification", "--noredact"))
 adb("shell", "svc", "wifi", "disable")

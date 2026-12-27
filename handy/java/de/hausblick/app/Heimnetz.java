@@ -33,6 +33,13 @@ final class Heimnetz extends ConnectivityManager.NetworkCallback {
         c.registerReceiver(schirm, new IntentFilter(Intent.ACTION_SCREEN_ON));
     }
 
+    /** Nur im WLAN nötig; unterwegs ist die Fritzbox ohnehin nicht erreichbar. */
+    synchronized void auffrischen() {
+        if (netz == null) return;
+        if (!wach.isHeld()) wach.acquire(20000);
+        kern.ereignis("wach", "", true);
+    }
+
     void ende() {
         try { c.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(this); } catch (RuntimeException ignored) { }
         try { c.unregisterReceiver(schirm); } catch (RuntimeException ignored) { }
@@ -48,7 +55,7 @@ final class Heimnetz extends ConnectivityManager.NetworkCallback {
     @Override public synchronized void onLost(Network n) {
         if (!n.equals(netz)) return; // schon mit einem anderen WLAN verbunden
         netz = null;
-        wach.acquire(5 * 60000); // drei Minuten abwarten, dann Tür prüfen
+        wach.acquire(12 * 60000); // drei Minuten abwarten, dann Tür prüfen, bei Funkloch weiter versuchen
         kern.ereignis("wlan", "", false);
     }
 }

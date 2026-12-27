@@ -48,6 +48,7 @@ public final class WachDienst extends Service {
             .setContentIntent(PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(1, n);
+        WachStart.takt(this, true);
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
@@ -72,6 +73,7 @@ public final class WachDienst extends Service {
 
     @Override public void onDestroy() {
         laeuft = null;
+        WachStart.takt(this, false);
         takt.removeCallbacksAndMessages(null);
         Kern k = Kern.aktuell();
         if (k != null && !k.hatHoerer()) k.ende();

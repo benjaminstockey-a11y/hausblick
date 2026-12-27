@@ -14,7 +14,8 @@ import (
 var (
 	vonApp      = make(chan botschaft, 16) // Ereignisse der App: wlan, wach, riegeln
 	gehWarte    = 3 * time.Minute          // kurze Funklöcher sind kein Weggehen
-	standFrisch = 15 * time.Minute
+	standFrisch = 25 * time.Minute         // die App frischt den Stand auch im Ruhezustand etwa alle 10 Minuten auf
+	netzWarte   = 20 * time.Second         // Abstand der Versuche, wenn unterwegs gerade kein Netz da ist
 )
 
 type heim struct {
@@ -113,6 +114,20 @@ func (a *app) gegangen(ip string) {
 	e := loadSettings()
 	if (frisch && andere) || !(e.FritzGehen || e.FritzRiegel) {
 		return
+	}
+	if a.st.get().SBToken != "" {
+		for range 24 { // Tiefgarage, Funkloch: bis zu 8 Minuten weiter versuchen
+			if _, err := a.tuerStand(); err == nil {
+				break
+			}
+			time.Sleep(netzWarte)
+			f.mu.Lock()
+			zurueck := f.erreicht
+			f.mu.Unlock()
+			if zurueck {
+				return
+			}
+		}
 	}
 	if l := a.vergessenMit(frisch && ich && e.FritzRiegel); len(l) > 0 {
 		logf("Meldung beim Weggehen")

@@ -3,8 +3,11 @@
 package main
 
 import (
+	"errors"
+	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -82,6 +85,17 @@ func TestHandyWeggehen(t *testing.T) {
 	if m := gehe(900*time.Millisecond, false); m != "Du bist nicht mehr im WLAN. HausBlick hat die Haustür verriegelt.|gehen" || schloss() != "lock" {
 		t.Fatal(m, schloss())
 	}
+	// Kein Netz beim Weggehen: weiter versuchen, ohne dass jemand etwas tippt.
+	nw := netzWarte
+	netzWarte = 50 * time.Millisecond
+	t.Cleanup(func() { netzWarte = nw })
+	setze("unlocked", "closed")
+	loch := &funkloch{bis: time.Now().Add(time.Second)}
+	p.a.sb.hc.Transport = loch
+	if m := gehe(2500*time.Millisecond, false); m != "Du bist nicht mehr im WLAN. HausBlick hat die Haustür verriegelt.|gehen" || schloss() != "lock" || loch.n.Load() == 0 {
+		t.Fatal("Funkloch: ", m, schloss(), loch.n.Load())
+	}
+	p.a.sb.hc.Transport = nil
 	setze("unlocked", "opened")
 	if m := gehe(600*time.Millisecond, false); !strings.Contains(m, "steht offen") || schloss() != "unlocked" {
 		t.Fatal(m, schloss())
@@ -100,4 +114,17 @@ func TestHandyWeggehen(t *testing.T) {
 	if p.fritz().Fehler != errFritzWeg.Error() {
 		t.Fatal(p.fritz().Fehler)
 	}
+}
+
+type funkloch struct {
+	bis time.Time
+	n   atomic.Int32
+}
+
+func (l *funkloch) RoundTrip(r *http.Request) (*http.Response, error) {
+	if time.Now().Before(l.bis) {
+		l.n.Add(1)
+		return nil, errors.New("kein Netz")
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }

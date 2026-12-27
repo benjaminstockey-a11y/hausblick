@@ -1215,13 +1215,16 @@ func (a *app) riegelVor() bool {
 		return false
 	}
 	g := a.st.get()
-	if a.sb.befehl(g.SBToken, g.SBSecret, l[0].ID, "lock") != nil {
-		return false
-	}
-	for range 7 {
-		time.Sleep(riegelPruef)
-		if st, err := a.tuerStand(); err == nil && st.Zustand == "zu" {
-			return true
+	for range 3 {
+		err := a.sb.befehl(g.SBToken, g.SBSecret, l[0].ID, "lock")
+		for range 7 {
+			time.Sleep(riegelPruef)
+			if st, err := a.tuerStand(); err == nil && st.Zustand == "zu" {
+				return true
+			}
+		}
+		if err == nil {
+			return false // angenommen, aber nicht ausgeführt: nicht immer wieder am Schloss drehen
 		}
 	}
 	return false
