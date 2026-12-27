@@ -46,8 +46,9 @@ final class Kern {
     private volatile boolean gewollt;
 
     /** Es gibt nur einen Kern; Oberfläche und Wache teilen ihn sich. */
-    static synchronized Kern hole(Context c) throws Exception {
-        if (laufend == null || !laufend.lebt()) laufend = new Kern(c.getApplicationContext());
+    static synchronized Kern hole(Context c, Hoerer h) throws Exception {
+        if (laufend == null || !laufend.lebt()) laufend = new Kern(c.getApplicationContext(), h);
+        else if (h != null) laufend.verbinde(h);
         return laufend;
     }
 
@@ -55,7 +56,7 @@ final class Kern {
 
     boolean hatHoerer() { return hoerer != null; }
 
-    synchronized void verbinde(Hoerer h) {
+    private synchronized void verbinde(Hoerer h) {
         hoerer = h;
         if (port > 0) h.bereit(port);
     }
@@ -67,8 +68,9 @@ final class Kern {
         if (hoerer != null) hoerer.bereit(p);
     }
 
-    private Kern(Context c) throws Exception {
+    private Kern(Context c, Hoerer h) throws Exception {
         app = c;
+        hoerer = h; // vor dem Start: Der Kern fragt sofort nach dem Finger
         byte[] z = new byte[32];
         new SecureRandom().nextBytes(z);
         geheimnis = Base64.encodeToString(z, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);

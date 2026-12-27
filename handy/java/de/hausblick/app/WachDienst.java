@@ -64,7 +64,7 @@ public final class WachDienst extends Service {
     private void starte() {
         if (laeuft != this) return;
         try {
-            Kern.hole(this);
+            Kern.hole(this, null);
         } catch (Exception e) {
             android.util.Log.w("HausBlick", "Wache: " + e.getMessage());
             kernWeg();

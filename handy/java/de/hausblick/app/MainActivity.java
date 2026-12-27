@@ -98,7 +98,7 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
         if (finger != null) finger.cancel();
         if (kern != null) {
             kern.loese(this);
-            if (!WachDienst.an(this)) kern.ende();
+            if (!WachDienst.an(this) && !kern.hatHoerer()) kern.ende();
         }
         web.destroy();
         super.onDestroy();
@@ -174,8 +174,7 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
         geladen = false;
         letzterStart = System.currentTimeMillis();
         try {
-            kern = Kern.hole(this);
-            kern.verbinde(this);
+            kern = Kern.hole(this, this);
         } catch (Exception e) {
             meldung("HausBlick konnte nicht starten: " + e.getMessage());
         }
@@ -192,7 +191,7 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
 
     /* ---------- Bitten des Programmkerns ---------- */
 
-    @Override public void bereit(int p) { runOnUiThread(() -> { port = p; lade(); }); }
+    @Override public void bereit(int p) { rahmen.post(() -> { port = p; if (kern != null) lade(); }); }
 
     @Override public void beendet(String grund) {
         runOnUiThread(() -> {

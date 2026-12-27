@@ -46,6 +46,11 @@ def bild(name):
     subprocess.run("adb exec-out screencap -p > s.png && convert s.png -resize 360x -quality 55 s.jpg", shell=True)
     print("BILD", name); print(base64.encodebytes(open("s.jpg", "rb").read()).decode()); print("BILDENDE")
 
+def absturz(art, fehler, spur):
+    import traceback
+    traceback.print_exception(art, fehler, spur)
+    print("PROTOKOLL"); print(adb("logcat", "-d", "-v", "time", "-s", "HausBlick:*", "AndroidRuntime:E", "DEBUG:F", "ActivityManager:I", "lowmemorykiller:*", "lmkd:*", check=False)[-9000:])
+sys.excepthook = absturz
 adb("install", "-r", sys.argv[1])
 adb("logcat", "-c")
 adb("shell", "am", "start", "-W", "-n", PAKET + "/.MainActivity")
