@@ -55,6 +55,7 @@ func newApp() *app {
 	a.push = newPush(st, a.waechter)
 	a.waechter.push = a.push.istVerbunden
 	a.fritz = newFritz(st, a.zeigen)
+	a.fritz.offenes = a.vergessen
 	return a
 }
 

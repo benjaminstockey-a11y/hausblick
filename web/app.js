@@ -507,25 +507,37 @@ async function geraeteListe() {
     wahl.onchange = () => sichern().then(() => { if (!name.hidden) name.focus(); });
     name.onchange = () => sichern();
     return el('div.geraet', null, el('div.punkt' + (g.online ? '.an' : g.weg ? '.weg' : ''), null, el('div.titel', null, el('h4', {title: g.name}, g.name),
-      el('small', null, [g.online ? 'Online' : 'Offline', g.art, g.gast && 'Gastnetz', g.gesperrt && 'Internet gesperrt', g.neu && g.zufall && 'wechselnde Adresse, meist ein Handy', g.neu && g.mac].filter(Boolean).join(', ')))),
-      g.neu ? el('button.haupt', {onclick: () => sichern(true)}, 'Kenne ich') : wahl, !g.neu && name);
+      el('small', null, [g.online ? 'Online' : 'Offline', g.art, g.ueber && 'an ' + g.ueber, g.gast && 'Gastnetz', g.gesperrt && 'Internet gesperrt', g.neu && g.zufall && 'wechselnde Adresse, meist ein Handy', g.neu && g.mac, g.entdeckt && 'zuerst gemeldet am ' + new Date(g.entdeckt * 1000).toLocaleDateString('de-DE') + ' um ' + uhr(g.entdeckt * 1000) + ' Uhr'].filter(Boolean).join(', ')))),
+      g.neu ? el('button.haupt', {onclick: () => sichern(true)}, 'Kenne ich') : wahl,
+      (g.neu || g.gesperrt) && el('button.neben', {onclick: () => sperren(g)}, g.gesperrt ? 'Freigeben' : 'Sperren'), !g.neu && name);
   };
   const teil = (titel, l) => l.length > 0 && el('section', null, el('h3', null, titel), ...l.map(zeile));
   const l = [...netz.geraete].sort((a, b) => a.name.localeCompare(b.name, 'de'));
   dialog.replaceChildren(...[el('div.kopf', null, el('h2', null, 'Geräte im Heimnetz'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
     netz.fehler && el('p.warnung', null, netz.fehler), fehler,
     teil('Neu', l.filter(g => g.neu)),
-    l.some(g => g.neu) && el('p.hinweis', null, 'Kennst du ein Gerät nicht, sperre es in der Fritzbox und ändere den WLAN-Schlüssel. HausBlick selbst ändert an der Fritzbox nichts.'),
+    l.some(g => g.neu) && el('p.hinweis', null, 'Kennst du ein Gerät nicht, sperre es und ändere danach den WLAN-Schlüssel. Die Sperre nimmt ihm nur das Internet, im WLAN bleibt es angemeldet.'),
     teil('Online', l.filter(g => !g.neu && g.online)), teil('Offline', l.filter(g => !g.neu && !g.online)),
     el('p.hinweis', null, '„Zeigt, wer da ist“ ist für Handys gedacht. HausBlick zeigt nur, ob das Handy gerade im WLAN ist, und speichert keine Zeiten. Sag den anderen im Haus vorher Bescheid.')].filter(Boolean));
   dialog.open || dialog.showModal();
 }
+function sperren(g) {
+  const an = !g.gesperrt, tu = async d => { await ruf('fritz/sperre', {mac: g.mac, an, ...d}); await geraeteListe(); dialog.scrollTop = 0; }, fehler = el('p.fehler', {role: 'alert'});
+  dialog.replaceChildren(...[el('div.kopf', null, el('h2', null, an ? 'Gerät sperren' : 'Gerät freigeben'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
+    el('p', null, g.name),
+    el('p.hinweis', null, an ? 'Das Gerät kommt nicht mehr ins Internet. Im WLAN bleibt es angemeldet, bis du den WLAN-Schlüssel änderst.' : 'Das Gerät kommt danach wieder ins Internet.'),
+    stand.finger && el('button.neben', {onclick: async e => { const k = e.currentTarget; k.disabled = true; fehler.textContent = ''; try { await tu({finger: true}); } catch (f) { fehler.textContent = f.message; } k.disabled = false; }}, 'Mit Fingerabdruck ' + (an ? 'sperren' : 'freigeben')), fehler,
+    stand.switchbot ? formular([{name: 'pin', text: 'PIN der Haustür', art: 'password', zahl: true, max: 8, klasse: 'pin'}], an ? 'Sperren' : 'Freigeben', tu, 'Fritzbox wird umgestellt …')
+      : el('p.warnung', null, 'Dafür brauchst du die PIN der Haustür. Verbinde zuerst die Haustür oder sperre das Gerät direkt in der Fritzbox.'),
+    el('button.still', {onclick: () => geraeteListe()}, 'Zurück')].filter(Boolean));
+  dialog.scrollTop = 0;
+}
 function fritzEinrichten() {
   dialog.replaceChildren(el('div.kopf', null, el('h2', null, 'Fritzbox verbinden'), symbolKnopf('zu', 'Schließen', () => dialog.close())),
-    el('p.hinweis', null, 'HausBlick bekommt einen eigenen Benutzer in der Fritzbox. Es liest nur und ändert dort nichts.'),
+    el('p.hinweis', null, 'HausBlick bekommt einen eigenen Benutzer in der Fritzbox. Es liest dort nur. Etwas ändern kann es allein, wenn du ein Gerät sperrst, und das nur mit PIN oder Fingerabdruck.'),
     el('ol', null, el('li', null, 'Öffne in der Fritzbox „System“, „FRITZ!Box-Benutzer“ und füge einen Benutzer hinzu, zum Beispiel hausblick, mit einem neuen, langen Kennwort.'),
-      el('li', null, 'Schalte nur zwei Rechte ein: „FRITZ!Box Einstellungen“ und „Sprachnachrichten, Faxnachrichten, FRITZ!App Fon und Anrufliste“. Den Zugang aus dem Internet lässt du aus.'),
-      el('li', null, 'Unter „Heimnetz“, „Netzwerk“, „Netzwerkeinstellungen“ muss „Zugriff für Anwendungen zulassen“ eingeschaltet sein.'),
+      el('li', null, 'Schalte das Recht „FRITZ!Box-Einstellungen“ ein. Die Fritzbox schaltet dabei weitere Rechte selbst mit ein. Den Zugang aus dem Internet lässt du aus.'),
+      el('li', null, 'Unter „Heimnetz“, „Netzwerk“, „Netzwerkeinstellungen“ muss „Zugriff für Apps erlauben“ eingeschaltet sein.'),
       el('li', null, 'Für die Anrufanzeige wählst du einmal am Festnetztelefon #96*5* und legst wieder auf.')),
     formular([{name: 'adresse', text: 'Adresse der Fritzbox', wert: 'fritz.box'}, {name: 'benutzer', text: 'Benutzername'}, {name: 'passwort', text: 'Kennwort', art: 'password'}],
       'Verbinden', async d => { await ruf('fritz/verbinden', d); await ladeStand(); await geraeteListe(); dialog.scrollTop = 0; }, 'Verbindet …'),
@@ -576,6 +588,7 @@ function einstellungen() {
         stand.fritz ? el('div.reihe', null, el('button.neben', {onclick: () => geraeteListe()}, 'Geräte'), zwei('Trennen', 'Wirklich trennen', async () => { await ruf('fritz/trennen', {}); stand.fritz = false; ladeNetz(); })) : el('button.neben', {onclick: fritzEinrichten}, 'Einrichten')),
       stand.fritz && [el('label.haken', null, haken('fritzNeu'), 'Neue Geräte im Heimnetz melden'),
         el('label.haken', null, haken('fritzWeg'), 'Ausfall wichtiger Geräte melden'),
+        el('label.haken', null, haken('fritzGehen'), 'Erinnern, wenn das letzte Handy das WLAN verlässt und Blink unscharf oder die Haustür nicht verriegelt ist'),
         el('label.haken', null, haken('fritzAnruf'), 'Anrufe auf dem Festnetz anzeigen'),
         stand.einstellungen.fritzAnruf && !netz.anrufe && el('p.hinweis', null, 'Für Anrufe wählst du einmal am Festnetztelefon #96*5* und legst wieder auf. Danach dauert es bis zu einer Minute.')]),
     el('section', null, el('h3', null, 'Updates'), el('div.zeile', null, el('span', null, 'Version ' + stand.version),

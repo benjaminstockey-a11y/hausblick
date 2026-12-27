@@ -38,9 +38,12 @@ func (p *probe) geraet(name string) Geraet {
 var fritzRichtig = map[string]string{"adresse": "127.0.0.1", "benutzer": "hausblick", "passwort": "richtig"}
 
 func fritzStart(t *testing.T) (*Fake, *probe) {
-	a, b, c, d, e, erlaubt := taktFritz, wegNach, fortNach, fritzPause, rufNeu, fritzErlaubt
+	a, b, c, d, e, m, erlaubt := taktFritz, wegNach, fortNach, fritzPause, rufNeu, taktMesh, fritzErlaubt
+	taktMesh = 50 * time.Millisecond
 	taktFritz, wegNach, fortNach, fritzPause, rufNeu = 30*time.Millisecond, 200*time.Millisecond, 400*time.Millisecond, 300*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { taktFritz, wegNach, fortNach, fritzPause, rufNeu, fritzErlaubt = a, b, c, d, e, erlaubt })
+	t.Cleanup(func() {
+		taktFritz, wegNach, fortNach, fritzPause, rufNeu, taktMesh, fritzErlaubt = a, b, c, d, e, m, erlaubt
+	})
 	f, p := start(t)
 	ctx, stopp := context.WithCancel(t.Context())
 	fertig := make(chan bool)
@@ -276,5 +279,151 @@ func TestRufnummer(t *testing.T) {
 		if rufnummer(a) != b {
 			t.Fatal(a, rufnummer(a))
 		}
+	}
+}
+
+func TestFritzWeggehen(t *testing.T) {
+	f, p := fritzStart(t)
+	p.muss("POST", "/api/fritz/verbinden", fritzRichtig)
+	p.muss("POST", "/api/blink/login", map[string]string{"email": "a@b.de", "passwort": "richtig"})
+	p.muss("POST", "/api/blink/code", map[string]string{"code": "123456"})
+	p.muss("POST", "/api/tuer/verbinden", map[string]string{"token": "tok", "secret": "geheim", "pin": "4711"})
+	setze := func(schloss, tuer string, unscharf bool) {
+		f.mu.Lock()
+		f.Lock, f.Tuer, f.Unscharf = schloss, tuer, unscharf
+		f.mu.Unlock()
+		p.a.blink.camMu.Lock()
+		p.a.blink.camsAt = time.Time{}
+		p.a.blink.camMu.Unlock()
+	}
+	for _, n := range []string{"Handy-Benjamin", "Handy-Martina"} {
+		f.fritzAktiv(n, "1")
+		p.muss("POST", "/api/fritz/geraet", map[string]any{"mac": p.geraet(n).MAC, "rolle": "person", "person": n})
+		warteBis(t, n, func() bool { return p.geraet(n).Online })
+	}
+	gehen := func(an string) {
+		f.fritzAktiv("Handy-Benjamin", an)
+		f.fritzAktiv("Handy-Martina", an)
+		warteBis(t, "beide "+an, func() bool {
+			return p.geraet("Handy-Benjamin").Online == (an == "1") && p.geraet("Handy-Martina").Online == (an == "1")
+		})
+	}
+	setze("unlocked", "closed", true)
+	f.fritzAktiv("Handy-Martina", "0")
+	warteBis(t, "eine weg", func() bool { return !p.geraet("Handy-Martina").Online })
+	time.Sleep(100 * time.Millisecond)
+	if m := p.fritz().Meldungen; len(m) != 0 {
+		t.Fatalf("Es ist noch jemand da: %+v", m)
+	}
+	gehen("0")
+	const vorn = "Kein ausgewähltes Handy ist mehr im WLAN. "
+	warteBis(t, "Erinnerung", func() bool {
+		m := p.fritz().Meldungen
+		return len(m) == 1 && m[0].Art == "gehen" && m[0].Text == vorn+"Blink ist noch unscharf. Die Haustür ist nicht verriegelt."
+	})
+	gehen("1")
+	warteBis(t, "erledigt", func() bool { return len(p.fritz().Meldungen) == 0 })
+	setze("locked", "opened", false)
+	gehen("0")
+	warteBis(t, "Tür offen", func() bool {
+		m := p.fritz().Meldungen
+		return len(m) == 1 && m[0].Text == vorn+"Die Haustür steht offen."
+	})
+	gehen("1")
+	setze("locked", "closed", false)
+	gehen("0")
+	time.Sleep(200 * time.Millisecond)
+	if m := p.fritz().Meldungen; len(m) != 0 {
+		t.Fatalf("Alles zu, trotzdem erinnert: %+v", m)
+	}
+	gehen("1")
+	setze("unlocked", "closed", true)
+	e := loadSettings()
+	e.FritzGehen = false
+	p.muss("POST", "/api/einstellungen", e)
+	gehen("0")
+	time.Sleep(200 * time.Millisecond)
+	if m := p.fritz().Meldungen; len(m) != 0 {
+		t.Fatalf("ausgeschaltet, trotzdem erinnert: %+v", m)
+	}
+}
+
+func TestFritzWoUndSperre(t *testing.T) {
+	f, p := fritzStart(t)
+	p.muss("POST", "/api/fritz/verbinden", fritzRichtig)
+	warteBis(t, "Mesh", func() bool { return p.geraet("Handy-Benjamin").Ueber == "Hauptbox" })
+	if g := p.geraet("Handy-Benjamin"); g.Seit != 0 {
+		t.Fatal("Zeit bei bekanntem Gerät")
+	}
+	fremd := &fritzHost{IP: "192.168.178.139", MAC: "84:B8:B8:00:00:01", Aktiv: "1", Name: "Fremd", Art: "802.11"}
+	f.mu.Lock()
+	f.FHosts = append(f.FHosts, fremd)
+	f.mu.Unlock()
+	warteBis(t, "Repeater", func() bool { return p.geraet("Fremd").Ueber == "FRITZ!WLAN Repeater 450E" })
+	if g := p.geraet("Fremd"); !g.Neu || time.Since(time.Unix(g.Seit, 0)) > time.Minute {
+		t.Fatalf("%+v", g)
+	}
+	sperre := func(mac, pin string, an bool) string {
+		_, _, fehler := p.ruf("POST", "/api/fritz/sperre", map[string]any{"mac": mac, "pin": pin, "an": an})
+		return fehler
+	}
+	zahl := func() int { f.mu.Lock(); defer f.mu.Unlock(); return f.FSperrN }
+	if sperre(fremd.MAC, "4711", true) == "" || sperre(fremd.MAC, "", true) == "" {
+		t.Fatal("ohne festgelegte PIN gesperrt")
+	}
+	p.muss("POST", "/api/tuer/verbinden", map[string]string{"token": "tok", "secret": "geheim", "pin": "4711"})
+	if sperre(fremd.MAC, "0000", true) == "" || sperre("00:00:00:00:00:00", "4711", true) == "" || sperre(p.geraet("Blink-Hub").MAC, "4711", true) == "" {
+		t.Fatal("falsche PIN, unbekanntes oder wichtiges Gerät gesperrt")
+	}
+	if zahl() != 0 {
+		t.Fatal("Befehl ging trotzdem an die Fritzbox")
+	}
+	if x := sperre(fremd.MAC, "4711", true); x != "" || !p.geraet("Fremd").Gesperrt {
+		t.Fatal("nicht gesperrt: ", x)
+	}
+	f.mu.Lock()
+	n := 0
+	for _, h := range f.FHosts {
+		if h.Gesperrt == "1" && h != fremd {
+			n++
+		}
+	}
+	f.mu.Unlock()
+	if n != 0 {
+		t.Fatal("anderes Gerät gesperrt")
+	}
+	if x := sperre(fremd.MAC, "4711", false); x != "" || p.geraet("Fremd").Gesperrt {
+		t.Fatal("nicht freigegeben: ", x)
+	}
+	// Die Adresse gehört inzwischen einem anderen Gerät.
+	vorher := zahl()
+	f.mu.Lock()
+	f.FHosts[0].IP, fremd.Aktiv = fremd.IP, "0"
+	f.mu.Unlock()
+	if sperre(fremd.MAC, "4711", true) == "" || zahl() != vorher {
+		t.Fatal("falsches Gerät getroffen")
+	}
+	f.mu.Lock()
+	f.FHosts[0].IP, fremd.Aktiv, f.FTaub = "192.168.178.250", "1", true
+	f.mu.Unlock()
+	if sperre(fremd.MAC, "4711", true) == "" {
+		t.Fatal("Erfolg gemeldet, obwohl die Sperre nicht gewirkt hat")
+	}
+	b, _ := os.ReadFile(logPath())
+	if bytes.Contains(b, []byte("84:B8")) || bytes.Contains(b, []byte("Fremd")) {
+		t.Fatal("Gerät im Protokoll")
+	}
+}
+
+func TestMeshWege(t *testing.T) {
+	for _, x := range []string{"", "kaputt", "{}", `{"nodes":[]}`} {
+		if _, err := meshWege([]byte(x)); err == nil {
+			t.Fatal(x)
+		}
+	}
+	m, err := meshWege([]byte(`{"nodes":[{"uid":"n-1","is_meshed":true,"mesh_role":"slave","device_name":"Büro","device_model":"FRITZ!Box 7590"},
+		{"uid":"n-2","device_mac_address":"aa:bb:cc:00:00:01","node_interfaces":[{"mac_address":"","node_links":[{"state":"CONNECTED","node_1_uid":"n-2","node_2_uid":"n-1"}]}]}]}`))
+	if err != nil || len(m) != 1 || m["AA:BB:CC:00:00:01"] != "Büro (Repeater)" {
+		t.Fatal(m, err)
 	}
 }

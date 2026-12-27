@@ -1,7 +1,7 @@
 package main
 
-// Fritzbox: neue Geräte melden, Ausfälle melden, zeigen wer im WLAN ist, Anrufe anzeigen.
-// HausBlick liest nur; an der Fritzbox wird nie etwas geändert.
+// Fritzbox: neue Geräte melden, Ausfälle melden, zeigen wer im WLAN ist, Anrufe anzeigen, ans Abschließen erinnern.
+// HausBlick liest nur. Einzige Ausnahme ist die Internetsperre eines Geräts, und die nur mit Finger oder PIN.
 
 import (
 	"bufio"
@@ -40,6 +40,7 @@ var (
 	fortNach     = 5 * time.Minute // Handys schlafen: erst dann „nicht im WLAN“
 	fritzPause   = 10 * time.Minute
 	rufNeu       = time.Minute
+	taktMesh     = 2 * time.Minute
 	// „fritz.box“ gibt es auch im Internet. Verbunden wird deshalb nur mit Adressen im eigenen Netz.
 	fritzErlaubt = func(ip net.IP) bool { return ip.IsPrivate() }
 )
@@ -54,9 +55,10 @@ type FritzZugang struct {
 
 var (
 	errFritzFern      = errors.New("Die Fritzbox ist nicht erreichbar. Ist der Laptop im Heimnetz?")
-	errFritzLogin     = errors.New("Die Fritzbox lehnt die Anmeldung ab. Prüfe Benutzername und Kennwort und ob in der Fritzbox „Zugriff für Anwendungen zulassen“ eingeschaltet ist.")
+	errFritzLogin     = errors.New("Die Fritzbox lehnt die Anmeldung ab. Prüfe Benutzername und Kennwort und ob in der Fritzbox „Zugriff für Apps erlauben“ eingeschaltet ist.")
 	errFritzRecht     = errors.New("Diesem Fritzbox-Benutzer fehlt ein Recht. Schalte bei ihm „FRITZ!Box Einstellungen“ ein.")
 	errFritzAndere    = errors.New("Diese Fritzbox weist sich anders aus als bei der Einrichtung. HausBlick hat das Kennwort nicht gesendet. Ist es deine, trenne sie in den Einstellungen und verbinde sie neu.")
+	errFritzTaste     = errors.New("Die Fritzbox verlangt dafür eine Bestätigung am Gerät. Sperre es bitte direkt in der Fritzbox.")
 	errFritzUnlesbar  = errors.New("Die Antwort der Fritzbox ist nicht lesbar.")
 	errFritzGetrennt  = errors.New("Die Fritzbox ist nicht verbunden.")
 	errFritzSpeichern = errors.New("Die Angaben konnten nicht gespeichert werden.")
@@ -217,6 +219,8 @@ func (f *fritzbox) frage(ctx context.Context, weg, dienst, aktion, angaben, feld
 	if code != 200 {
 		if nr := xmlFeld(b, "errorCode"); nr == "606" || code == http.StatusForbidden {
 			return "", errFritzRecht
+		} else if nr == "866" {
+			return "", errFritzTaste
 		} else {
 			return "", fmt.Errorf("Die Fritzbox meldet einen Fehler (Code %d %s).", code, nr)
 		}
@@ -281,6 +285,101 @@ func (f *fritzbox) geraete(ctx context.Context) ([]fritzHost, error) {
 	if len(aus) == 0 {
 		return nil, errFritzUnlesbar
 	}
+	return aus, nil
+}
+
+// steuerpfad erfragt bei der Fritzbox, unter welchem Pfad sie einen Dienst anbietet.
+func (f *fritzbox) steuerpfad(ctx context.Context, dienst, sonst string) string {
+	b, code, err := f.hole(ctx, "GET", "/tr64desc.xml", "", "")
+	if err != nil || code != 200 {
+		return sonst
+	}
+	_, rest, da := strings.Cut(string(b), "service:"+dienst+"</serviceType>")
+	rest, _, _ = strings.Cut(rest, "</service>")
+	if p := xmlFeld([]byte(rest), "controlURL"); da && strings.HasPrefix(p, "/") {
+		return p
+	}
+	return sonst
+}
+
+// wege liest aus der Mesh-Übersicht, an welcher Box oder welchem Repeater ein Gerät hängt: Geräteadresse → Name.
+func (f *fritzbox) wege(ctx context.Context) (map[string]string, error) {
+	p, err := f.frage(ctx, "/upnp/control/hosts", "Hosts:1", "X_AVM-DE_GetMeshListPath", "", "NewX_AVM-DE_MeshListPath")
+	if err != nil {
+		return nil, err
+	}
+	u, err := neturl.Parse(p)
+	if err != nil || !strings.HasPrefix(u.Path, "/") {
+		return nil, errFritzUnlesbar
+	}
+	b, code, err := f.hole(ctx, "GET", u.RequestURI(), "", "")
+	if err != nil {
+		return nil, err
+	}
+	if code != 200 {
+		return nil, errFritzUnlesbar
+	}
+	return meshWege(b)
+}
+
+func meshWege(b []byte) (map[string]string, error) {
+	type knoten struct {
+		UID       string `json:"uid"`
+		Name      string `json:"device_name"`
+		Modell    string `json:"device_model"`
+		MAC       string `json:"device_mac_address"`
+		Mesh      bool   `json:"is_meshed"`
+		Rolle     string `json:"mesh_role"`
+		Anschluss []struct {
+			MAC  string `json:"mac_address"`
+			Verb []struct {
+				Stand string `json:"state"`
+				Eins  string `json:"node_1_uid"`
+				Zwei  string `json:"node_2_uid"`
+			} `json:"node_links"`
+		} `json:"node_interfaces"`
+	}
+	var j struct {
+		Nodes []knoten `json:"nodes"`
+	}
+	if json.Unmarshal(b, &j) != nil || len(j.Nodes) == 0 {
+		return nil, errFritzUnlesbar
+	}
+	name := map[string]string{} // nur Boxen und Repeater
+	for _, k := range j.Nodes {
+		if !k.Mesh {
+			continue
+		}
+		n := k.Name
+		if n == "" || strings.HasPrefix(strings.ToLower(n), "fritz.") {
+			n = k.Modell
+		}
+		switch {
+		case k.Rolle == "master":
+			n = "Hauptbox"
+		case !strings.Contains(strings.ToLower(n), "repeater"):
+			n += " (Repeater)"
+		}
+		name[k.UID] = n
+	}
+	aus := map[string]string{}
+	for _, k := range j.Nodes {
+		if name[k.UID] != "" {
+			continue
+		}
+		for _, a := range k.Anschluss {
+			for _, v := range a.Verb {
+				g := v.Eins
+				if g == k.UID {
+					g = v.Zwei
+				}
+				if v.Stand == "CONNECTED" && name[g] != "" {
+					aus[strings.ToUpper(k.MAC)], aus[strings.ToUpper(a.MAC)] = name[g], name[g]
+				}
+			}
+		}
+	}
+	delete(aus, "")
 	return aus, nil
 }
 
@@ -356,19 +455,21 @@ func nameZu(buch map[string]string, nr string) string {
 
 /* ---------- Beobachten ---------- */
 
-// Bekannt ist, was HausBlick sich je Gerät merkt. Bewusst ohne Zeiten: Es entsteht kein Bewegungsprofil.
+// Bekannt ist, was HausBlick sich je Gerät merkt. Wann jemand kommt oder geht, steht bewusst nicht darin.
 type Bekannt struct {
 	Name   string `json:"name"`
-	Neu    bool   `json:"neu,omitempty"`    // gemeldet, aber noch nicht als bekannt bestätigt
-	Rolle  string `json:"rolle,omitempty"`  // "wacht" = Ausfall melden, "person" = zeigt, wer im WLAN ist
-	Person string `json:"person,omitempty"` // Anzeigename dazu
-	Weg    bool   `json:"weg,omitempty"`    // Ausfall ist gemeldet
+	Neu    bool   `json:"neu,omitempty"`      // gemeldet, aber noch nicht als bekannt bestätigt
+	Rolle  string `json:"rolle,omitempty"`    // "wacht" = Ausfall melden, "person" = zeigt, wer im WLAN ist
+	Person string `json:"person,omitempty"`   // Anzeigename dazu
+	Weg    bool   `json:"weg,omitempty"`      // Ausfall ist gemeldet
+	Seit   int64  `json:"entdeckt,omitempty"` // nur bei gemeldeten neuen Geräten: wann HausBlick sie zuerst sah
 }
 
 type Geraet struct {
 	MAC      string `json:"mac"`
 	IP       string `json:"ip"`
 	Art      string `json:"art"`
+	Ueber    string `json:"ueber"` // Box oder Repeater, an dem es hängt
 	Online   bool   `json:"online"`
 	Gast     bool   `json:"gast"`
 	Gesperrt bool   `json:"gesperrt"`
@@ -378,14 +479,19 @@ type Geraet struct {
 
 type Meldung struct {
 	ID   string    `json:"id"`
-	Art  string    `json:"art"` // neu, weg, da, anruf
+	Art  string    `json:"art"` // neu, weg, da, anruf, gehen
 	Text string    `json:"text"`
 	Zeit time.Time `json:"zeit"`
 }
 
 type Fritz struct {
 	st       *Store
-	zeigen   func() // Fenster nach vorn holen oder öffnen
+	zeigen   func()          // Fenster nach vorn holen oder öffnen
+	offenes  func() []string // was beim Weggehen vergessen wurde
+	wg       sync.WaitGroup
+	mesh     map[string]string
+	meshZeit time.Time
+	meshFehl bool
 	mu       sync.Mutex
 	box      *fritzbox
 	bekannt  map[string]*Bekannt
@@ -405,7 +511,7 @@ type Fritz struct {
 }
 
 func newFritz(st *Store, zeigen func()) *Fritz {
-	f := &Fritz{st: st, zeigen: zeigen, offline: map[string]time.Time{}, hoerer: map[chan bool]bool{}, wecker: make(chan bool, 1)}
+	f := &Fritz{st: st, zeigen: zeigen, offenes: func() []string { return nil }, offline: map[string]time.Time{}, hoerer: map[chan bool]bool{}, wecker: make(chan bool, 1)}
 	f.laden()
 	if z := st.get().Fritz; z != nil {
 		f.box = newFritzbox(*z)
@@ -478,7 +584,7 @@ func (f *Fritz) verbinden(ctx context.Context, z FritzZugang) error {
 		return errFritzSpeichern
 	}
 	f.mu.Lock()
-	f.box, f.pause, f.buch, f.buchZeit = box, time.Time{}, nil, time.Time{}
+	f.box, f.pause, f.buch, f.buchZeit, f.mesh, f.meshZeit = box, time.Time{}, nil, time.Time{}, nil, time.Time{}
 	f.mu.Unlock()
 	f.uebernehme(l)
 	logf("Fritzbox verbunden, %d Geräte", len(l))
@@ -495,7 +601,7 @@ func (f *Fritz) trennen() error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.box, f.geraete, f.meldung, f.buch, f.erreicht, f.fehler = nil, nil, nil, nil, false, ""
+	f.box, f.geraete, f.meldung, f.buch, f.mesh, f.erreicht, f.fehler = nil, nil, nil, nil, nil, false, ""
 	f.bekannt, f.offline = map[string]*Bekannt{}, map[string]time.Time{}
 	_ = os.Remove(geraetePfad())
 	f.geaendert()
@@ -503,10 +609,9 @@ func (f *Fritz) trennen() error {
 }
 
 func (f *Fritz) lauf(ctx context.Context) {
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { defer wg.Done(); f.rufLauf(ctx) }()
-	defer wg.Wait()
+	f.wg.Add(1)
+	go func() { defer f.wg.Done(); f.rufLauf(ctx) }()
+	defer f.wg.Wait()
 	for {
 		f.mu.Lock()
 		box, pause := f.box, f.pause
@@ -545,8 +650,30 @@ func (f *Fritz) abfrage(ctx context.Context, box *fritzbox) {
 		return
 	}
 	f.mu.Unlock()
+	f.meshLaden(ctx, box)
 	f.uebernehme(l)
 	f.buchLaden(ctx, box)
+}
+
+func (f *Fritz) meshLaden(ctx context.Context, box *fritzbox) {
+	f.mu.Lock()
+	faellig := time.Since(f.meshZeit) >= taktMesh
+	if faellig {
+		f.meshZeit = time.Now()
+	}
+	f.mu.Unlock()
+	if !faellig {
+		return
+	}
+	m, err := box.wege(ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err != nil && !f.meshFehl {
+		logf("Fritzbox: Mesh-Übersicht nicht lesbar (%v)", err)
+	}
+	if f.meshFehl = err != nil; f.box == box {
+		f.mesh = m
+	}
 }
 
 func (f *Fritz) buchLaden(ctx context.Context, box *fritzbox) {
@@ -602,6 +729,7 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 	f.geraete = f.geraete[:0:0]
 	var neu, weg, da []string
 	merken := false
+	personDa, personWar := false, false
 	for _, h := range l {
 		b := f.bekannt[h.MAC]
 		if h.Name == "" {
@@ -612,6 +740,7 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 			f.bekannt[h.MAC] = b
 			merken = true
 			if b.Neu {
+				b.Seit = jetzt.Unix()
 				neu = append(neu, h.Name)
 			}
 		} else if b.Name != h.Name {
@@ -623,6 +752,9 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 			g.Art = "WLAN"
 		case h.Art == "Ethernet":
 			g.Art = "LAN"
+		}
+		if g.Online {
+			g.Ueber = f.mesh[h.MAC]
 		}
 		if g.Online {
 			delete(f.offline, h.MAC)
@@ -645,8 +777,15 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 				g.Online = true
 			}
 		}
+		if b.Rolle == "person" {
+			personDa, personWar = personDa || g.Online, personWar || war[h.MAC]
+		}
 		g.Bekannt = *b
 		f.geraete = append(f.geraete, g)
+	}
+	if personDa && slices.ContainsFunc(f.meldung, istGehen) { // wieder jemand da: Erinnerung hat sich erledigt
+		f.meldung = slices.DeleteFunc(f.meldung, istGehen)
+		f.geaendert()
 	}
 	if merken {
 		_ = f.speichern()
@@ -655,6 +794,16 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 		f.geaendert()
 	}
 	f.mu.Unlock()
+	if personWar && !personDa && e.FritzGehen {
+		f.wg.Add(1)
+		go func() {
+			defer f.wg.Done()
+			if l := f.offenes(); len(l) > 0 && f.an() {
+				logf("Fritzbox: Erinnerung beim Weggehen")
+				f.melde("gehen", "Kein ausgewähltes Handy ist mehr im WLAN. "+strings.Join(l, " "))
+			}
+		}()
+	}
 	if len(neu) > 0 {
 		logf("Fritzbox: %d neue Geräte", len(neu))
 		if e.FritzNeu {
@@ -671,6 +820,8 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 		f.melde("da", strings.Join(da, ", ")+wahl(len(da) == 1, " ist", " sind")+" wieder online.")
 	}
 }
+
+func istGehen(m Meldung) bool { return m.Art == "gehen" }
 
 func wahl(b bool, x, y string) string {
 	if b {
@@ -751,6 +902,79 @@ func (f *Fritz) setzeGeraet(mac, rolle, person string, kenne bool) error {
 		}
 	}
 	f.geaendert()
+	return nil
+}
+
+// sperrbar prüft vor der Frage nach Finger oder PIN, ob die Internetsperre bei diesem Gerät erlaubt ist.
+func (f *Fritz) sperrbar(mac string, an bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := slices.IndexFunc(f.geraete, func(g Geraet) bool { return g.MAC == mac })
+	switch {
+	case f.box == nil:
+		return errFritzGetrennt
+	case i < 0:
+		return errors.New("Dieses Gerät gibt es nicht mehr.")
+	case !an:
+		return nil
+	}
+	g := f.geraete[i]
+	if g.Rolle != "" || strings.HasPrefix(strings.ToLower(g.Name), "fritz") {
+		return errors.New("Dieses Gerät gehört zu deiner Anlage. Willst du es wirklich sperren, stell es zuerst auf „Nur anzeigen“.")
+	}
+	if eigene, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range eigene {
+			if n, ok := a.(*net.IPNet); ok && n.IP.String() == g.IP {
+				return errors.New("Das ist dieser Laptop. Er lässt sich nicht selbst sperren.")
+			}
+		}
+	}
+	return nil
+}
+
+// sperre schaltet das Internet für ein Gerät ab oder wieder an und prüft danach, ob es gewirkt hat.
+func (f *Fritz) sperre(ctx context.Context, mac string, an bool) error {
+	f.mu.Lock()
+	box := f.box
+	f.mu.Unlock()
+	if box == nil {
+		return errFritzGetrennt
+	}
+	finde := func() (fritzHost, []fritzHost, error) { // die Fritzbox sperrt nach IP-Adresse, deshalb immer frisch nachsehen
+		l, err := box.geraete(ctx)
+		for _, h := range l {
+			if h.MAC == mac {
+				return h, l, err
+			}
+		}
+		if err == nil {
+			err = errors.New("Dieses Gerät gibt es nicht mehr.")
+		}
+		return fritzHost{}, l, err
+	}
+	h, l, err := finde()
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(h.IP); ip == nil || ip.To4() == nil {
+		return errors.New("Das Gerät hat gerade keine Adresse im Heimnetz. Sperre es, sobald es online ist.")
+	}
+	if slices.ContainsFunc(l, func(x fritzHost) bool { return x.MAC != mac && x.IP == h.IP && (h.Aktiv != "1" || x.Aktiv == "1") }) {
+		return errors.New("Die Adresse dieses Geräts benutzt gerade ein anderes. Sperre es, sobald es wieder online ist.")
+	}
+	wert := wahl(an, "1", "0")
+	if _, err := box.frage(ctx, box.steuerpfad(ctx, "X_AVM-DE_HostFilter:1", "/upnp/control/x_hostfilter"), "X_AVM-DE_HostFilter:1", "DisallowWANAccessByIP", "<NewIPv4Address>"+h.IP+"</NewIPv4Address><NewDisallow>"+wert+"</NewDisallow>", ""); err != nil {
+		return err
+	}
+	h, l, err = finde()
+	if err != nil {
+		return err
+	}
+	f.uebernehme(l)
+	if (h.Gesperrt == "1") != an {
+		return errors.New("Die Fritzbox hat den Befehl angenommen, zeigt die Änderung aber noch nicht. Sieh in der Fritzbox nach.")
+	}
+	logf("Fritzbox: Internetsperre %s", wahl(an, "gesetzt", "aufgehoben"))
 	return nil
 }
 
@@ -894,6 +1118,22 @@ func (a *app) fritzWege(mux *http.ServeMux) {
 		}
 		return nil, a.fritz.setzeGeraet(q.Mac, q.Rolle, q.Person, q.Kenne)
 	}))
+	mux.HandleFunc("POST /api/fritz/sperre", a.json(func(r *http.Request) (any, error) {
+		var q struct {
+			Mac, Pin   string
+			An, Finger bool
+		}
+		if err := lese(r, &q); err != nil {
+			return nil, err
+		}
+		if err := a.fritz.sperrbar(q.Mac, q.An); err != nil {
+			return nil, err
+		}
+		if err := a.bestaetige(r, q.Finger, q.Pin, "HausBlick: Internet für ein Gerät "+wahl(q.An, "sperren", "freigeben")); err != nil {
+			return nil, err
+		}
+		return nil, a.fritz.sperre(r.Context(), q.Mac, q.An)
+	}))
 	mux.HandleFunc("POST /api/fritz/gesehen", a.json(func(r *http.Request) (any, error) {
 		var q struct{ ID string }
 		if err := lese(r, &q); err != nil {
@@ -902,6 +1142,29 @@ func (a *app) fritzWege(mux *http.ServeMux) {
 		a.fritz.gesehen(q.ID)
 		return nil, nil
 	}))
+}
+
+// vergessen sieht nach, ob beim Weggehen etwas offen geblieben ist. Geschaltet wird nichts.
+func (a *app) vergessen() (l []string) {
+	g := a.st.get()
+	if g.Blink != nil {
+		if _, err := a.blink.kameras(true); err == nil {
+			n, _ := a.blink.systeme()
+			if slices.ContainsFunc(n, func(n Netz) bool { return !n.Scharf }) {
+				l = append(l, "Blink ist noch unscharf.")
+			}
+		}
+	}
+	if g.SBToken != "" {
+		if st, err := a.tuerStand(); err == nil {
+			if st.Tuer == "offen" && loadSettings().Tuersensor {
+				l = append(l, "Die Haustür steht offen.")
+			} else if st.Zustand == "offen" || st.Zustand == "falle" || st.Zustand == "klemmt" {
+				l = append(l, "Die Haustür ist nicht verriegelt.")
+			}
+		}
+	}
+	return
 }
 
 // zeigen holt das Fenster nach vorn. Ist keins offen, öffnet es eins; die Meldung liegt dort schon bereit.

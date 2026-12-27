@@ -62,6 +62,9 @@ type Fake struct {
 	FFehl      int // abgelehnte Anmeldungen
 	FAn        int // Anfragen mit Anmeldung
 	rufC       []net.Conn
+	FMesh      map[string]string // Geräteadresse → Knoten n-1 (Hauptbox), n-2, n-3
+	FSperrN    int
+	FTaub      bool
 }
 
 var fingerTest = make(chan bool)
@@ -515,13 +518,14 @@ func devStart() {
 		}
 		taktCloud, taktPush = time.Second, 5*time.Second
 		taktTuer, taktTuerFlink = 2*time.Second, time.Second
-		taktFritz, wegNach, fortNach, rufNeu = time.Second, 3*time.Second, 5*time.Second, 2*time.Second
+		taktFritz, wegNach, fortNach, rufNeu, taktMesh = time.Second, 3*time.Second, 5*time.Second, 2*time.Second, 2*time.Second
 	}
 }
 
 /* ---------- Nachgestellte Fritzbox ---------- */
 
 func (f *Fake) startFritz() {
+	j := func(w http.ResponseWriter, code int, v any) { w.WriteHeader(code); json.NewEncoder(w).Encode(v) }
 	fritzErlaubt = func(ip net.IP) bool { return ip.IsLoopback() }
 	f.FRecht = true
 	g := func(n int, name, art, aktiv string) *fritzHost {
@@ -530,6 +534,7 @@ func (f *Fake) startFritz() {
 	f.FHosts = []*fritzHost{g(20, "Blink-Hub", "802.11", "1"), g(21, "SwitchBot-Hub-Mini-D3", "802.11", "1"), g(22, "FRITZ!Box 7590", "802.11", "1"),
 		g(23, "Handy-Benjamin", "802.11", "1"), g(24, "Handy-Martina", "802.11", "0"), g(25, "PS5 & Co", "Ethernet", "1"), g(26, "Blink-Kamera-Keller", "", "0")}
 	f.FHosts[3].MAC = "FE:BF:BA:00:00:01"
+	f.FMesh = map[string]string{"FE:BF:BA:00:00:01": "n-1", "50:57:9C:00:00:14": "n-2", "84:B8:B8:00:00:01": "n-3"}
 	mux := http.NewServeMux()
 	srv := httptest.NewTLSServer(mux)
 	_, fritzPort, _ = net.SplitHostPort(srv.Listener.Addr().String())
@@ -574,7 +579,53 @@ func (f *Fake) startFritz() {
 			fmt.Fprint(w, `<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>606</errorCode><errorDescription>Action Not Authorized</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
 			return
 		}
+		if strings.HasSuffix(r.Header.Get("SOAPAction"), "MeshListPath") {
+			antwort(w, r, "NewX_AVM-DE_MeshListPath", "/meshlist.lua?sid=abc")
+			return
+		}
 		antwort(w, r, "NewX_AVM-DE_HostListPath", "/devicehostlist.lua?sid=abc&x=1")
+	})
+	mux.HandleFunc("GET /meshlist.lua", func(w http.ResponseWriter, r *http.Request) {
+		type o = map[string]any
+		box := func(uid, name, modell, rolle string) o {
+			return o{"uid": uid, "device_name": name, "device_model": modell, "device_mac_address": "AA:00:00:00:00:0" + uid[2:], "is_meshed": true, "mesh_role": rolle, "node_interfaces": []any{}}
+		}
+		l := []any{box("n-1", "fritz.box", "FRITZ!Box 7590", "master"), box("n-2", "fritz.box", "FRITZ!Box 7590", "slave"), box("n-3", "FRITZ!WLAN Repeater 450E", "FRITZ!WLAN Repeater 450E", "slave")}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		i := 10
+		for mac, n := range f.FMesh {
+			uid := fmt.Sprint("n-", i)
+			i++
+			link := func(stand, zu string) o {
+				return o{"state": stand, "node_1_uid": zu, "node_2_uid": uid, "cur_data_rate_rx": 72000}
+			}
+			l = append(l, o{"uid": uid, "device_name": "x", "device_mac_address": mac, "is_meshed": false, "mesh_role": "unknown",
+				"node_interfaces": []any{o{"mac_address": mac, "node_links": []any{link("DISCONNECTED", "n-9"), link("CONNECTED", n)}}}})
+		}
+		j(w, 200, o{"schema_version": "8.7", "nodes": l})
+	})
+	mux.HandleFunc("GET /tr64desc.xml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<root><serviceList><service><serviceType>urn:dslforum-org:service:Hosts:1</serviceType><controlURL>/upnp/control/hosts</controlURL></service><service><serviceType>urn:dslforum-org:service:X_AVM-DE_HostFilter:1</serviceType><controlURL>/upnp/control/filter-test</controlURL></service></serviceList></root>`)
+	})
+	mux.HandleFunc("POST /upnp/control/filter-test", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if !angemeldet(w, r) {
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.FSperrN++
+		if r.Header.Get("SOAPAction") != "urn:dslforum-org:service:X_AVM-DE_HostFilter:1#DisallowWANAccessByIP" {
+			w.WriteHeader(500)
+			return
+		}
+		for _, h := range f.FHosts {
+			if h.IP == xmlFeld(b, "NewIPv4Address") && !f.FTaub {
+				h.Gesperrt = xmlFeld(b, "NewDisallow")
+			}
+		}
+		fmt.Fprint(w, `<s:Envelope><s:Body/></s:Envelope>`)
 	})
 	mux.HandleFunc("GET /devicehostlist.lua", func(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("sid") != "abc" || r.FormValue("x") != "1" {
