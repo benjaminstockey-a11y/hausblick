@@ -505,6 +505,7 @@ func devStart() {
 				return errors.New("Der Finger wurde zu oft nicht erkannt. Nimm die PIN.")
 			}
 		}
+		gehWarte = 4 * time.Second
 		if istHandy { // Angaben für den Testlauf im simulierten Handy (landen im Systemprotokoll)
 			fmt.Fprintln(os.Stderr, "DIENST", oauthBase)
 			go func() {

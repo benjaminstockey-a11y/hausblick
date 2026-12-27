@@ -1,5 +1,6 @@
 package de.hausblick.app;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.app.StatusBarManager;
@@ -10,6 +11,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.Insets;
@@ -20,10 +22,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -52,6 +57,7 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
     private long letzterStart;
     private CancellationSignal finger;
     private long fingerId;
+    private ValueCallback<Uri[]> dateien;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -90,7 +96,10 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
 
     @Override protected void onDestroy() {
         if (finger != null) finger.cancel();
-        if (kern != null) kern.ende();
+        if (kern != null) {
+            kern.loese(this);
+            if (!WachDienst.an(this)) kern.ende();
+        }
         web.destroy();
         super.onDestroy();
     }
@@ -138,6 +147,17 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                 rahmen.requestApplyInsets();
             }
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> r, FileChooserParams p) {
+                if (dateien != null) dateien.onReceiveValue(null);
+                dateien = r;
+                try {
+                    startActivityForResult(p.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE), 7);
+                } catch (RuntimeException e) {
+                    dateien = null;
+                    return false;
+                }
+                return true;
+            }
             @Override public void onHideCustomView() {
                 if (vollbild == null) return;
                 rahmen.removeView(vollbild);
@@ -154,7 +174,8 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
         geladen = false;
         letzterStart = System.currentTimeMillis();
         try {
-            kern = new Kern(this, this);
+            kern = Kern.hole(this);
+            kern.verbinde(this);
         } catch (Exception e) {
             meldung("HausBlick konnte nicht starten: " + e.getMessage());
         }
@@ -192,6 +213,7 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
                 case "fingerstand": kern.antworte(b, fingerFehlt(), null); break;
                 case "finger": fingerFrage(b); break;
                 case "ende": if (finger != null && b.optLong("zahl") == fingerId) finger.cancel(); break;
+                case "wache": wache(b.optBoolean("ok")); break;
                 case "kachel": kachel(); break;
                 case "startbildschirm": startbildschirm(); break;
                 case "kopieren":
@@ -238,6 +260,48 @@ public final class MainActivity extends Activity implements Kern.Hoerer {
                     k.antworte(b, ab ? "Abgebrochen. Du kannst auch die PIN nehmen." : text + " Nimm die PIN.", null);
                 }
             });
+    }
+
+    /* ---------- Fotos auswählen ---------- */
+
+    @Override protected void onActivityResult(int anfrage, int erg, Intent d) {
+        super.onActivityResult(anfrage, erg, d);
+        if (anfrage != 7 || dateien == null) return;
+        Uri[] l = null;
+        if (erg == RESULT_OK && d != null && d.getClipData() != null) {
+            l = new Uri[d.getClipData().getItemCount()];
+            for (int i = 0; i < l.length; i++) l[i] = d.getClipData().getItemAt(i).getUri();
+        } else if (erg == RESULT_OK && d != null && d.getData() != null) l = new Uri[] {d.getData()};
+        dateien.onReceiveValue(l);
+        dateien = null;
+    }
+
+    /* ---------- Wache im Hintergrund ---------- */
+
+    private void wache(boolean an) {
+        if (!an) { WachDienst.schalte(this, false); return; }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 8);
+        else wacheAn();
+    }
+
+    @Override public void onRequestPermissionsResult(int anfrage, String[] rechte, int[] erg) {
+        super.onRequestPermissionsResult(anfrage, rechte, erg);
+        if (anfrage != 8) return;
+        if (erg.length == 0 || erg[0] != PackageManager.PERMISSION_GRANTED)
+            meldung("Ohne Benachrichtigungen kann HausBlick nichts melden. Erlaube sie in den Android-Einstellungen.");
+        wacheAn();
+    }
+
+    @SuppressLint("BatteryLife")
+    private void wacheAn() {
+        WachDienst.schalte(this, true);
+        if (getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) return;
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException e) {
+            meldung("Nimm HausBlick in den Android-Einstellungen vom Akkusparen aus.");
+        }
     }
 
     /* ---------- Schnellzugriff ---------- */

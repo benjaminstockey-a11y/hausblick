@@ -144,9 +144,6 @@ func sage(z Ansage, text string) error {
 }
 
 func (a *app) gesichtWege(mux *http.ServeMux) {
-	if istHandy {
-		return
-	}
 	g := &gesichter{zuletzt: map[string]time.Time{}}
 	mux.Handle("GET /gesicht/", http.FileServer(http.FS(gesichtFS)))
 	mux.HandleFunc("GET /api/gesichter", a.json(func(r *http.Request) (any, error) {

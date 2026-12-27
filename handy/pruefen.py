@@ -80,6 +80,28 @@ print("Video", g.js("(()=>{const v=document.querySelector('video');return [v.vid
 assert g.js("document.querySelector('video').currentTime") > 0.5
 bild("schnellzugriff")
 post("/test/finger?ok=1"); g.da(".offen .zustand"); print("entriegelt")
+# Fritzbox und Gesichter auf dem Handy
+g.js("ruf('fritz/verbinden', {adresse: '127.0.0.1', benutzer: 'hausblick', passwort: 'richtig'}).then(() => ladeStand()).then(() => ladeNetz())")
+warte("Fritzbox", lambda: g.js("ladeNetz().then(() => netz.erreicht && netz.geraete.length > 3)")); print("Fritzbox:", g.js("document.querySelector('#netz').innerText")); bild("fritzbox")
+print("Gesichtsmodelle:", g.js("ladeGesicht().then(f => f.tf.getBackend())"))
+print("Leeres Bild:", g.js("(async()=>{const c=document.createElement('canvas');c.width=640;c.height=480;return (await findeGesichter(c,640,480)).length})()"))
+# Wache: läuft ohne Oberfläche weiter und meldet sich beim Verlassen des WLANs
+adb("shell", "pm", "grant", PAKET, "android.permission.POST_NOTIFICATIONS")
+adb("shell", "dumpsys", "deviceidle", "whitelist", "+" + PAKET)
+g.js("ruf('handy/wache', {an: true})"); time.sleep(2)
+warte("Wachdienst", lambda: "isForeground=true" in adb("shell", "dumpsys", "activity", "services", PAKET)); print("Wache läuft im Vordergrunddienst")
+adb("shell", "input", "keyevent", "BACK"); adb("shell", "input", "keyevent", "HOME"); time.sleep(2)
+def hinweise(): return re.findall(r"android\.(?:bigText|text)=String \((.*)\)", adb("shell", "dumpsys", "notification", "--noredact"))
+adb("shell", "svc", "wifi", "disable")
+warte("Meldung beim Weggehen", lambda: any("nicht verriegelt" in x for x in hinweise()), 60); print("Meldung:", hinweise())
+adb("root"); time.sleep(4); adb("wait-for-device"); adb("forward", "tcp:" + port, "tcp:" + port); adb("forward", "tcp:9222", "localabstract:webview_devtools_remote_" + pid)
+adb("shell", "am", "start-foreground-service", "-n", PAKET + "/.WachDienst", "-a", "riegeln")
+warte("Verriegeln aus der Meldung", lambda: any("ist verriegelt" in x for x in hinweise()), 60); print("Meldung:", hinweise())
+adb("shell", "svc", "wifi", "enable")
+adb("shell", "am", "start", "-W", "-n", PAKET + "/.MainActivity"); time.sleep(3); g = Seite(); bild("wieder da")
+print("derselbe Kern:", adb("shell", "pidof", PAKET).split()[0] == pid)
+g.js("ruf('handy/wache', {an: false})"); time.sleep(2)
+assert "isForeground=true" not in adb("shell", "dumpsys", "activity", "services", PAKET), "Wache lässt sich nicht abschalten"
 adb("shell", "input", "keyevent", "HOME"); time.sleep(3)
 print("Livebild im Hintergrund:", g.js("[document.hidden, document.querySelectorAll('.live').length]"))
 g.ws.close()

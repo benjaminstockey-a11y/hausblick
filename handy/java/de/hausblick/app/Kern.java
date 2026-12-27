@@ -34,14 +34,41 @@ final class Kern {
     }
 
     final String geheimnis;
-    private final Hoerer hoerer;
+    private static Kern laufend;
+    private final Context app;
+    private final Heimnetz heim;
+    private volatile Hoerer hoerer; // die offene Oberfläche, sonst null
+    private volatile int port;
     private final Process prozess;
     private final OutputStream hin;
     private final ExecutorService namen = Executors.newFixedThreadPool(4);
+    private final ExecutorService ereignisse = Executors.newSingleThreadExecutor();
     private volatile boolean gewollt;
 
-    Kern(Context c, Hoerer h) throws Exception {
+    /** Es gibt nur einen Kern; Oberfläche und Wache teilen ihn sich. */
+    static synchronized Kern hole(Context c) throws Exception {
+        if (laufend == null || !laufend.lebt()) laufend = new Kern(c.getApplicationContext());
+        return laufend;
+    }
+
+    static synchronized Kern aktuell() { return laufend != null && laufend.lebt() ? laufend : null; }
+
+    boolean hatHoerer() { return hoerer != null; }
+
+    synchronized void verbinde(Hoerer h) {
         hoerer = h;
+        if (port > 0) h.bereit(port);
+    }
+
+    synchronized void loese(Hoerer h) { if (hoerer == h) hoerer = null; }
+
+    private synchronized void bereit(int p) {
+        port = p;
+        if (hoerer != null) hoerer.bereit(p);
+    }
+
+    private Kern(Context c) throws Exception {
+        app = c;
         byte[] z = new byte[32];
         new SecureRandom().nextBytes(z);
         geheimnis = Base64.encodeToString(z, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
@@ -64,14 +91,18 @@ final class Kern {
                 for (String l; (l = r.readLine()) != null; ) android.util.Log.w("HausBlick", l);
             } catch (IOException ignored) { }
         }, "kern-fehler").start();
+        heim = new Heimnetz(c, this);
     }
 
     boolean lebt() { return prozess.isAlive(); }
 
     void ende() {
         gewollt = true;
+        synchronized (Kern.class) { if (laufend == this) laufend = null; }
+        heim.ende();
         prozess.destroy();
         namen.shutdownNow();
+        ereignisse.shutdownNow();
     }
 
     private void lies() {
@@ -81,15 +112,29 @@ final class Kern {
                 if (!l.startsWith("{")) continue;
                 JSONObject b = new JSONObject(l);
                 switch (b.optString("art")) {
-                    case "bereit": hoerer.bereit(b.getInt("zahl")); break;
+                    case "bereit": bereit(b.getInt("zahl")); break;
+                    case "meldung": {
+                        JSONArray l = b.getJSONArray("liste");
+                        Meldungen.zeige(app, l.getString(0), b.getString("text"), l.length() > 1);
+                        break;
+                    }
+                    case "meldungweg": Meldungen.weg(app, b.getString("text")); break;
+                    case "sprich": Meldungen.sprich(app, b.getString("text")); break;
                     case "name": namen.execute(() -> name(b)); break;
-                    default: hoerer.bitte(b);
+                    default: {
+                        Hoerer h = hoerer;
+                        if (h != null) h.bitte(b); else antworte(b, "Öffne zuerst HausBlick.", null);
+                    }
                 }
             }
         } catch (Exception e) {
             grund = String.valueOf(e.getMessage());
         }
-        if (!gewollt) hoerer.beendet(grund);
+        if (gewollt) return;
+        if (heim != null) heim.ende();
+        Hoerer h = hoerer;
+        if (h != null) h.beendet(grund);
+        WachDienst.kernWeg();
     }
 
     private void name(JSONObject b) {
@@ -114,6 +159,17 @@ final class Kern {
         } catch (Exception e) {
             android.util.Log.w("HausBlick", "Antwort: " + e.getMessage());
         }
+    }
+
+    void ereignis(String art, String text, boolean ok) {
+        if (gewollt) return;
+        ereignisse.execute(() -> { // der Reihe nach und nicht im Hauptfaden schreiben
+            try {
+                schreibe(new JSONObject().put("art", art).put("text", text).put("ok", ok));
+            } catch (Exception e) {
+                android.util.Log.w("HausBlick", "Ereignis: " + e.getMessage());
+            }
+        });
     }
 
     private void schreibe(JSONObject o) throws IOException {

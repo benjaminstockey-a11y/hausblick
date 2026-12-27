@@ -460,7 +460,7 @@ function tuerFormular() {
 /* ---------- Heimnetz (Fritzbox) ---------- */
 let netz = {geraete: [], meldungen: []}, meldungUhr, gezeigt;
 async function ladeNetz() {
-  if (stand.handy || !stand.fritz) { $('#netz').hidden = $('#meldung').hidden = true; return; }
+  if (!stand.fritz) { $('#netz').hidden = $('#meldung').hidden = true; return; }
   try { netz = await ruf('fritz'); } catch { return; }
   if (!netz.verbunden) { stand.fritz = false; return ladeNetz(); }
   zeigeNetz(); zeigeMeldung();
@@ -569,6 +569,9 @@ function einstellungen() {
         : el('label.haken', null, haken('fingerSofort'), stand.handy ? 'Beim Schnellzugriff sofort nach dem Finger fragen' : 'Beim Klingeln sofort nach dem Finger fragen')),
       stand.switchbot && el('label.haken', null, haken('tuersensor', ladeTuer), 'Türsensor auswerten (braucht den Magneten am Rahmen)'),
       stand.switchbot && stand.blink && !stand.handy && el('label.haken', null, haken('tuerLive'), 'Wenn die Tür aufgeht, 20 Sekunden das Livebild der Klingel zeigen')),
+    stand.handy && el('section', null, el('h3', null, 'Wache ohne Laptop'),
+      el('label.haken', null, (() => { const h = el('input', {type: 'checkbox'}); h.checked = stand.einstellungen.hintergrund; h.onchange = async () => { try { await ruf('handy/wache', {an: h.checked}); stand.einstellungen.hintergrund = h.checked; } catch (f) { h.checked = !h.checked; meld.textContent = f.message; } }; return h; })(), 'Auch bei geschlossener App wachen'),
+      el('p.hinweis', null, 'HausBlick meldet sich dann, wenn du gehst und die Haustür nicht verriegelt ist, und zu Hause bei Neuem im Heimnetz. Dafür muss die Fritzbox verbunden und dieses Handy dort als „Zeigt, wer da ist“ ausgewählt sein. Erlaube Benachrichtigungen und nimm HausBlick vom Akkusparen aus.')),
     stand.handy && el('section', null, el('h3', null, 'Schnellzugriff zur Haustür'),
       el('p.hinweis', null, 'Klingelt es, tippst du auf die Kachel oder das Symbol. Dann erscheint sofort das Livebild der Türklingel.'),
       el('div.reihe', null, el('button.neben', {onclick: () => ruf('handy/kachel', {}).catch(f => { meld.textContent = f.message; })}, 'Kachel hinzufügen'),
@@ -584,13 +587,13 @@ function einstellungen() {
     stand.blink && !stand.handy && el('section', null, el('h3', null, 'Schnelles Klingeln'), el('div.zeile', null,
       el('p.hinweis', null, stand.push.verbunden ? 'Verbunden. Klingeln und Bewegung kommen sofort an.' : stand.push.fehler || (stand.push.an ? 'Verbindung wird aufgebaut …' : 'Noch nicht eingerichtet. Klingeln kommt verspätet an.')),
       stand.push.an ? zwei('Abschalten', 'Wirklich abschalten', async () => { await ruf('push/trennen', {}); leiste('Schnelles Klingeln ist aus.'); }) : el('button.neben', {onclick: pushEinrichten}, 'Einrichten'))),
-    !stand.handy && el('section', null, el('h3', null, 'Bekannte Gesichter'), el('div.zeile', null, el('span', null, stand.einstellungen.gesicht ? 'Eingeschaltet' : 'Ansagen, wer an der Haustür ist'), el('button.neben', {onclick: () => gesichterDialog()}, 'Einrichten'))),
-    !stand.handy && el('section', null, el('h3', null, 'Fritzbox'),
+    el('section', null, el('h3', null, 'Bekannte Gesichter'), el('div.zeile', null, el('span', null, stand.einstellungen.gesicht ? 'Eingeschaltet' : 'Ansagen, wer an der Haustür ist'), el('button.neben', {onclick: () => gesichterDialog()}, 'Einrichten'))),
+    el('section', null, el('h3', null, 'Fritzbox'),
       el('div.zeile', null, stand.fritz && netz.fehler ? el('p.fehler', null, netz.fehler) : el('span', null, stand.fritz ? 'Verbunden' : 'Neue Geräte, Ausfälle, wer da ist und Anrufe anzeigen'),
         stand.fritz ? el('div.reihe', null, el('button.neben', {onclick: () => geraeteListe()}, 'Geräte'), zwei('Trennen', 'Wirklich trennen', async () => { await ruf('fritz/trennen', {}); stand.fritz = false; ladeNetz(); })) : el('button.neben', {onclick: fritzEinrichten}, 'Einrichten')),
       stand.fritz && [el('label.haken', null, haken('fritzNeu'), 'Neue Geräte im Heimnetz melden'),
         el('label.haken', null, haken('fritzWeg'), 'Ausfall wichtiger Geräte melden'),
-        stand.switchbot && el('label.haken', null, haken('fritzRiegel'), 'Haustür verriegeln, wenn alle ausgewählten Handys 5 Minuten nicht im WLAN sind'),
+        stand.switchbot && el('label.haken', null, haken('fritzRiegel'), stand.handy ? 'Haustür verriegeln, wenn dieses Handy das WLAN verlässt und kein anderes ausgewähltes mehr da ist' : 'Haustür verriegeln, wenn alle ausgewählten Handys 5 Minuten nicht im WLAN sind'),
         el('label.haken', null, haken('fritzGehen'), 'Erinnern, wenn das letzte Handy das WLAN verlässt und Blink unscharf oder die Haustür nicht verriegelt ist'),
         el('label.haken', null, haken('fritzAnruf'), 'Anrufe auf dem Festnetz anzeigen'),
         stand.einstellungen.fritzAnruf && !netz.anrufe && el('p.hinweis', null, 'Für Anrufe wählst du einmal am Festnetztelefon #96*5* und legst wieder auf. Danach dauert es bis zu einer Minute.')]),

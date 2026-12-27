@@ -5,9 +5,15 @@ package main
 import "errors"
 
 type botschaft struct {
-	Art, Text string
-	Zahl      int
+	ID     int64
+	Art    string
+	Text   string
+	Zahl   int
+	Ok     bool
+	Fehler string
+	Liste  []string
 }
 
 func handyStart() (string, error) { return "", errors.New("nur auf Android") }
-func sendeApp(botschaft) int64    { return 0 }
+
+var sendeApp = func(botschaft) int64 { return 0 }

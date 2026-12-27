@@ -55,7 +55,8 @@ type FritzZugang struct {
 }
 
 var (
-	errFritzFern      = errors.New("Die Fritzbox ist nicht erreichbar. Ist der Laptop im Heimnetz?")
+	errFritzFern      = errors.New("Die Fritzbox ist nicht erreichbar. " + wahl(istHandy, "Ist das Handy im WLAN zu Hause?", "Ist der Laptop im Heimnetz?"))
+	errFritzWeg       = errors.New("Die Fritzbox ist nur zu Hause im WLAN erreichbar.")
 	errFritzLogin     = errors.New("Die Fritzbox lehnt die Anmeldung ab. Prüfe Benutzername und Kennwort und ob in der Fritzbox „Zugriff für Apps erlauben“ eingeschaltet ist.")
 	errFritzRecht     = errors.New("Diesem Fritzbox-Benutzer fehlt ein Recht. Schalte bei ihm „FRITZ!Box Einstellungen“ ein.")
 	errFritzAndere    = errors.New("Diese Fritzbox weist sich anders aus als bei der Einrichtung. HausBlick hat das Kennwort nicht gesendet. Ist es deine, trenne sie in den Einstellungen und verbinde sie neu.")
@@ -486,33 +487,35 @@ type Meldung struct {
 }
 
 type Fritz struct {
-	st       *Store
-	zeigen   func()          // Fenster nach vorn holen oder öffnen
-	offenes  func() []string // was beim Weggehen vergessen wurde
-	wg       sync.WaitGroup
-	mesh     map[string]string
-	meshZeit time.Time
-	meshFehl bool
-	mu       sync.Mutex
-	box      *fritzbox
-	bekannt  map[string]*Bekannt
-	geraete  []Geraet
-	offline  map[string]time.Time // seit wann in dieser Sitzung durchgehend offline
-	fehler   string
-	erreicht bool
-	runde    time.Time // letzte gelungene Abfrage
-	pause    time.Time
-	misses   int
-	monitor  bool
-	buch     map[string]string
-	buchZeit time.Time
-	meldung  []Meldung
-	hoerer   map[chan bool]bool
-	wecker   chan bool
+	st        *Store
+	zeigen    func()                    // Fenster nach vorn holen oder öffnen
+	offenes   func() []string           // was beim Weggehen vergessen wurde
+	darf      func() bool               // auf dem Handy: im WLAN
+	nachricht func(m Meldung, weg bool) // auf dem Handy: Benachrichtigung zeigen oder entfernen
+	wg        sync.WaitGroup
+	mesh      map[string]string
+	meshZeit  time.Time
+	meshFehl  bool
+	mu        sync.Mutex
+	box       *fritzbox
+	bekannt   map[string]*Bekannt
+	geraete   []Geraet
+	offline   map[string]time.Time // seit wann in dieser Sitzung durchgehend offline
+	fehler    string
+	erreicht  bool
+	runde     time.Time // letzte gelungene Abfrage
+	pause     time.Time
+	misses    int
+	monitor   bool
+	buch      map[string]string
+	buchZeit  time.Time
+	meldung   []Meldung
+	hoerer    map[chan bool]bool
+	wecker    chan bool
 }
 
 func newFritz(st *Store, zeigen func()) *Fritz {
-	f := &Fritz{st: st, zeigen: zeigen, offenes: func() []string { return nil }, offline: map[string]time.Time{}, hoerer: map[chan bool]bool{}, wecker: make(chan bool, 1)}
+	f := &Fritz{st: st, zeigen: zeigen, offenes: func() []string { return nil }, darf: func() bool { return true }, nachricht: func(Meldung, bool) {}, offline: map[string]time.Time{}, hoerer: map[chan bool]bool{}, wecker: make(chan bool, 1)}
 	f.laden()
 	if z := st.get().Fritz; z != nil {
 		f.box = newFritzbox(*z)
@@ -617,7 +620,9 @@ func (f *Fritz) lauf(ctx context.Context) {
 		f.mu.Lock()
 		box, pause := f.box, f.pause
 		f.mu.Unlock()
-		if box != nil && time.Now().After(pause) {
+		if box != nil && !f.darf() {
+			f.getrennt()
+		} else if box != nil && time.Now().After(pause) {
 			f.abfrage(ctx, box)
 		}
 		select {
@@ -626,6 +631,23 @@ func (f *Fritz) lauf(ctx context.Context) {
 		case <-f.wecker:
 		case <-time.After(taktFritz):
 		}
+	}
+}
+
+// getrennt hält fest, dass das Handy nicht im WLAN ist. Der letzte Stand der Geräte bleibt für die Frage, wer noch da war.
+func (f *Fritz) getrennt() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fehler != errFritzWeg.Error() {
+		f.fehler, f.erreicht = errFritzWeg.Error(), false
+		f.geaendert()
+	}
+}
+
+func (f *Fritz) wecke() {
+	select {
+	case f.wecker <- true:
+	default:
 	}
 }
 
@@ -853,6 +875,7 @@ func (f *Fritz) melde(art, text string) string {
 	}
 	f.geaendert()
 	f.mu.Unlock()
+	f.nachricht(m, false)
 	if art != "da" {
 		f.zeigen()
 	}
@@ -866,6 +889,7 @@ func (f *Fritz) gesehen(id string) {
 	f.meldung = slices.DeleteFunc(f.meldung, func(x Meldung) bool { return x.ID == id })
 	if len(f.meldung) != n {
 		f.geaendert()
+		f.nachricht(Meldung{ID: id}, true)
 	}
 }
 
@@ -1146,7 +1170,9 @@ func (a *app) fritzWege(mux *http.ServeMux) {
 }
 
 // vergessen sieht nach, ob beim Weggehen etwas offen geblieben ist, und verriegelt auf Wunsch die Haustür.
-func (a *app) vergessen() (l []string) {
+func (a *app) vergessen() []string { return a.vergessenMit(loadSettings().FritzRiegel) }
+
+func (a *app) vergessenMit(riegeln bool) (l []string) {
 	g, e := a.st.get(), loadSettings()
 	if g.Blink != nil && e.FritzGehen {
 		if _, err := a.blink.kameras(true); err == nil {
@@ -1161,15 +1187,15 @@ func (a *app) vergessen() (l []string) {
 		unverriegelt := st.Zustand == "offen" || st.Zustand == "falle"
 		switch {
 		case err != nil:
-			if e.FritzRiegel {
-				l = append(l, "Der Zustand der Haustür ist nicht abrufbar, sie wurde nicht verriegelt.")
+			if riegeln || istHandy {
+				l = append(l, "Der Zustand der Haustür ist nicht abrufbar.")
 			}
 		case st.Tuer == "offen" && e.Tuersensor:
 			l = append(l, "Die Haustür steht offen.")
 		case st.Zustand == "klemmt":
 			l = append(l, "Das Schloss der Haustür klemmt.")
 		case !unverriegelt:
-		case !e.FritzRiegel:
+		case !riegeln:
 			l = append(l, "Die Haustür ist nicht verriegelt.")
 		case st.Tuer != "zu" || !e.Tuersensor: // Riegel nie in eine offene Tür fahren
 			l = append(l, "Die Haustür ist nicht verriegelt. Ohne Türsensor weiß HausBlick nicht, ob sie zu ist, und verriegelt sie nicht selbst.")

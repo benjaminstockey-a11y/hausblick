@@ -35,6 +35,7 @@ func runHandy() {
 	a := newApp()
 	a.startGeheim = geheimnis
 	a.srv = &http.Server{Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second}
+	a.handyWache()
 	sendeApp(botschaft{Art: "bereit", Zahl: Port})
 	_ = a.srv.Serve(ln)
 }
@@ -61,6 +62,29 @@ func (a *app) handyWege(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/handy/kachel", bitte("kachel"))
 	mux.HandleFunc("POST /api/handy/startbildschirm", bitte("startbildschirm"))
+	mux.HandleFunc("POST /api/handy/wache", a.json(func(r *http.Request) (any, error) {
+		var q struct{ An bool }
+		if err := lese(r, &q); err != nil {
+			return nil, err
+		}
+		e := loadSettings()
+		e.Hintergrund = q.An
+		if err := saveSettings(e); err != nil {
+			return nil, err
+		}
+		sendeApp(botschaft{Art: "wache", Ok: q.An})
+		return nil, nil
+	}))
+	mux.HandleFunc("POST /api/handy/sprich", a.json(func(r *http.Request) (any, error) {
+		var q struct{ Text string }
+		if err := lese(r, &q); err != nil {
+			return nil, err
+		}
+		if len(q.Text) <= 200 {
+			sendeApp(botschaft{Art: "sprich", Text: q.Text})
+		}
+		return nil, nil
+	}))
 	mux.HandleFunc("POST /api/handy/protokoll", a.json(func(*http.Request) (any, error) {
 		b, _ := os.ReadFile(logPath())
 		sendeApp(botschaft{Art: "kopieren", Text: string(b[max(0, len(b)-40<<10):])})

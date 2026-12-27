@@ -23,7 +23,7 @@ function wer(merkmal, personen) {
 }
 // Sieht im laufenden Livebild der Türklingel nach, bis es endet. Ein Name gilt erst nach zwei passenden Bildern.
 async function erkenneAnTuer(kachel) {
-  if (stand.handy || !stand.einstellungen.gesicht || kachel.k.art !== 'doorbell') return;
+  if (!stand.einstellungen.gesicht || kachel.k.art !== 'doorbell') return;
   const video = kachel.video, zahl = {}, fertig = new Set();
   try {
     const {personen} = await ruf('gesichter');
@@ -46,6 +46,7 @@ async function erkenneAnTuer(kachel) {
   } catch (f) { console.warn('Gesichter', f); }
 }
 function sprich(text) {
+  if (stand.handy) { ruf('handy/sprich', {text}).catch(() => {}); return; }
   const s = new SpeechSynthesisUtterance(text); s.lang = 'de-DE';
   s.voice = speechSynthesis.getVoices().find(v => v.lang.startsWith('de') && v.localService) || null;
   speechSynthesis.speak(s);
@@ -78,8 +79,8 @@ async function gesichterDialog(meldung) {
     wahl.disabled = name.disabled = false;
   };
   dialog.replaceChildren(...[kopf,
-    el('p.hinweis', null, 'Zeigt die Türklingel ein Livebild, sagt HausBlick, wen es erkennt. Das geschieht nur auf diesem Rechner. Gespeichert werden Gesichtsmerkmale, keine Fotos. Trag nur Personen ein, die einverstanden sind.'),
-    el('section', null, haken('gesicht', 'Gesichter an der Haustür erkennen'), haken('gesichtTon', 'Namen über den Laptop ansagen')),
+    el('p.hinweis', null, 'Zeigt die Türklingel ein Livebild, sagt HausBlick, wen es erkennt. Das geschieht nur auf diesem Gerät. Gespeichert werden Gesichtsmerkmale, keine Fotos. Trag nur Personen ein, die einverstanden sind.'),
+    el('section', null, haken('gesicht', 'Gesichter an der Haustür erkennen'), haken('gesichtTon', stand.handy ? 'Namen über das Handy ansagen' : 'Namen über den Laptop ansagen')),
     el('section', null, el('h3', null, 'Personen'),
       ...d.personen.map(p => el('div.zeile', null, el('span', null, p.name + ', ' + p.merkmale.length + (p.merkmale.length === 1 ? ' Foto' : ' Fotos')), sicher('Löschen', 'Wirklich löschen', async () => { await ruf('gesichter/loeschen', {name: p.name}); gesichterDialog(); }))),
       el('div.zeile', null, name, wahl, fotos),

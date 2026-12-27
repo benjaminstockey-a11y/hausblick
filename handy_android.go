@@ -117,6 +117,13 @@ func handyStart() (string, error) {
 			if json.Unmarshal(z, &b) != nil {
 				continue
 			}
+			if b.Art != "" { // Ereignis der App, keine Antwort
+				select {
+				case vonApp <- b:
+				default:
+				}
+				continue
+			}
 			bruecke.mu.Lock()
 			c := bruecke.wartet[b.ID]
 			delete(bruecke.wartet, b.ID)
