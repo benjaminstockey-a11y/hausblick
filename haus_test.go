@@ -33,7 +33,7 @@ func start(t *testing.T) (*Fake, *probe) {
 	f := startFake()
 	a := newApp()
 	s := httptest.NewServer(a.routes())
-	t.Cleanup(s.Close)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() }) // offene Verbindungen dürfen das Ende nicht aufhalten
 	fmt.Sscanf(s.URL, "http://127.0.0.1:%d", &Port)
 	return f, &probe{t, a, s}
 }

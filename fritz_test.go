@@ -45,6 +45,7 @@ func fritzStart(t *testing.T) (*Fake, *probe) {
 		taktFritz, wegNach, fortNach, fritzPause, rufNeu, taktMesh, fritzErlaubt = a, b, c, d, e, m, erlaubt
 	})
 	f, p := start(t)
+	p.a.fritz.zeigen = func() {} // sonst öffnet jede Meldung unter Windows ein echtes Edge-Fenster
 	ctx, stopp := context.WithCancel(t.Context())
 	fertig := make(chan bool)
 	go func() { p.a.fritz.lauf(ctx); close(fertig) }()
