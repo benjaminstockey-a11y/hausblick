@@ -3,8 +3,11 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,9 +16,9 @@ import (
 )
 
 func TestHandyWeggehen(t *testing.T) {
-	f, p := fritzStart(t)
 	w, q := gehWarte, riegelPruef
-	gehWarte, riegelPruef = 200*time.Millisecond, 20*time.Millisecond
+	ft, erl := fernTakt, fritzErlaubt
+	gehWarte, riegelPruef, fernTakt = 200*time.Millisecond, 20*time.Millisecond, 50*time.Millisecond
 	var mu sync.Mutex
 	var texte []string
 	alt := sendeApp
@@ -27,10 +30,25 @@ func TestHandyWeggehen(t *testing.T) {
 		}
 		return 0
 	}
-	t.Cleanup(func() { gehWarte, riegelPruef, sendeApp = w, q, alt })
+	t.Cleanup(func() { gehWarte, riegelPruef, sendeApp, fernTakt, fritzErlaubt = w, q, alt, ft, erl })
+	var fritzSperre atomic.Bool
+	z := fritzZiele
+	fritzZiele = func(ctx context.Context, host string) []string {
+		if fritzSperre.Load() {
+			return nil
+		}
+		return z(ctx, host)
+	}
+	t.Cleanup(func() { fritzZiele = z })
+	f, p := fritzStart(t) // erst hier: Beim Aufräumen endet so zuerst der Lauf
 	h := &heim{}
 	p.a.fritz.mu.Lock()
-	p.a.fritz.darf = h.an
+	p.a.fritz.nachricht = func(m Meldung, weg bool) {
+		if !weg {
+			melde(m.ID, m.Text)
+		}
+	}
+	p.a.fritz.unterwegs, p.a.fritz.luecken = func() bool { return !h.an() }, true
 	p.a.fritz.mu.Unlock()
 	p.muss("POST", "/api/tuer/verbinden", map[string]string{"token": "tok", "secret": "geheim", "pin": "4711"})
 	p.a.wlan(h, true, "")
@@ -73,6 +91,38 @@ func TestHandyWeggehen(t *testing.T) {
 	if m := gehe(600*time.Millisecond, false); m != "" || schloss() != "unlocked" {
 		t.Fatal("Martina ist noch da: ", m, schloss())
 	}
+	// Martina geht später, das eigene Handy ist schon weg und fragt über VPN nach: Jetzt wird verriegelt.
+	f.fritzAktiv("Handy-Benjamin", "0")
+	time.Sleep(600 * time.Millisecond)
+	if schloss() != "unlocked" {
+		t.Fatal("zu früh verriegelt")
+	}
+	f.fritzAktiv("Handy-Martina", "0")
+	warteBis(t, "aus der Ferne verriegelt", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return schloss() == "lock" && len(texte) == 1 && texte[0] == "Kein ausgewähltes Handy ist mehr im WLAN. HausBlick hat die Haustür verriegelt.|"+strings.Split(texte[0], "|")[1]
+	})
+	// Ohne VPN gehen alle zusammen: Es bleibt bei einer Meldung mit Knopf.
+	f.fritzAktiv("Handy-Benjamin", "1")
+	f.fritzAktiv("Handy-Martina", "1")
+	p.a.wlan(h, true, "192.168.178.77")
+	warteBis(t, "beide da", func() bool { return p.geraet("Handy-Benjamin").Online && p.geraet("Handy-Martina").Online })
+	setze("unlocked", "closed")
+	mu.Lock()
+	texte = nil
+	mu.Unlock()
+	fritzSperre.Store(true)
+	p.a.wlan(h, false, "")
+	time.Sleep(700 * time.Millisecond)
+	mu.Lock()
+	m := strings.Join(texte, "\n")
+	mu.Unlock()
+	fritzSperre.Store(false)
+	if m != "Du bist nicht mehr im WLAN. Ob noch jemand zu Hause ist, lässt sich von unterwegs nicht feststellen. Die Haustür ist nicht verriegelt.|gehen,riegeln" || schloss() != "unlocked" {
+		t.Fatal(m, schloss())
+	}
+	f.fritzAktiv("Handy-Benjamin", "1")
 	p.a.wlan(h, true, "192.168.178.77")
 	f.fritzAktiv("Handy-Martina", "0")
 	warteBis(t, "Martina weg", func() bool { return !p.geraet("Handy-Martina").Online })
@@ -127,4 +177,26 @@ func (l *funkloch) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("kein Netz")
 	}
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestFritzAdressen(t *testing.T) {
+	alt := fritzErlaubt
+	fritzErlaubt = func(ip net.IP) bool { return ip.IsPrivate() }
+	defer func() { fritzErlaubt = alt }()
+	x := &fritzAdressen{}
+	for _, c := range []struct {
+		host, eigene, letzt string
+		gefunden, soll      []string
+	}{
+		{"fritz.box", "", "", []string{"192.168.178.1"}, []string{"192.168.178.1"}},
+		{"fritz.box", "192.168.178.77", "", []string{"45.76.93.104", "2001:db8::1"}, []string{"192.168.178.1"}},
+		{"fritz.box", "10.1.2.3", "192.168.178.1", nil, []string{"192.168.178.1", "10.1.2.1"}},
+		{"box.test", "192.168.178.77", "", nil, nil},
+		{"192.168.178.1", "10.1.2.3", "10.0.0.1", nil, []string{"192.168.178.1"}},
+	} {
+		x.eigene, x.letzt = c.eigene, c.letzt
+		if l := x.ziele(c.host, c.gefunden); !slices.Equal(l, c.soll) {
+			t.Fatalf("%+v: %v", c, l)
+		}
+	}
 }

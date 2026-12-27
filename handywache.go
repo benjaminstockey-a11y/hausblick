@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -29,7 +30,8 @@ func (h *heim) an() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.wlan }
 
 func (a *app) handyWache() {
 	h := &heim{}
-	a.fritz.darf = h.an
+	a.fritz.unterwegs = func() bool { return !h.an() }
+	a.fritz.luecken = true
 	a.fritz.nachricht = func(m Meldung, weg bool) {
 		if weg {
 			sendeApp(botschaft{Art: "meldungweg", Text: m.ID})
@@ -68,6 +70,7 @@ func (a *app) wlan(h *heim, an bool, ip string) {
 	h.wlan = an
 	if an {
 		h.ip = ip
+		adressen.setzeEigene(ip)
 	}
 	ich := h.ip
 	if war && !an {
@@ -76,15 +79,15 @@ func (a *app) wlan(h *heim, an bool, ip string) {
 	n := h.lauf
 	h.mu.Unlock()
 	f.mu.Lock()
-	zuhause := f.erreicht // nur die eigene Fritzbox besteht die Zertifikatsprüfung, fremde WLANs zählen also nicht
-	f.mu.Unlock()
+	zuhause := f.erreicht // nur die eigene Fritzbox besteht die Zertifikatsprüfung
 	if an {
-		f.mu.Lock()
 		f.misses, f.pause = 0, time.Time{}
-		f.mu.Unlock()
-	} else {
-		f.getrennt()
 	}
+	f.fernZeit = time.Time{}
+	if f.box != nil {
+		f.box.hc.CloseIdleConnections() // alte Leitungen gehören zum vorigen Netz
+	}
+	f.mu.Unlock()
 	f.wecke()
 	if !war || an || !zuhause {
 		return
@@ -93,26 +96,36 @@ func (a *app) wlan(h *heim, an bool, ip string) {
 		h.mu.Lock()
 		gilt := h.lauf == n
 		h.mu.Unlock()
-		f.mu.Lock()
-		gilt = gilt && !f.erreicht
-		f.mu.Unlock()
-		if gilt {
-			a.gegangen(ich)
+		if gilt && !a.daheim(h) {
+			a.gegangen(h, ich)
 		}
 	})
 }
 
-// gegangen: Ist nach dem letzten Stand noch ein ausgewähltes Handy zu Hause, passiert nichts. Selbst verriegelt wird
-// nur, wenn der Stand frisch ist und dieses Handy ausgewählt ist; sonst kommt eine Meldung mit Knopf.
-func (a *app) gegangen(ip string) {
+// daheim: im eigenen WLAN. Ein fremdes WLAN oder der Hotspot im Auto zählt nicht, auch nicht mit VPN nach Hause.
+func (a *app) daheim(h *heim) bool {
+	h.mu.Lock()
+	wlan, ip := h.wlan, h.ip
+	h.mu.Unlock()
 	f := a.fritz
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	return wlan && f.erreicht && slices.ContainsFunc(f.geraete, func(g Geraet) bool { return g.IP == ip && g.Online })
+}
+
+// gegangen läuft, wenn dieses Handy das WLAN verlassen hat. Waren die anderen da schon weg, wird verriegelt. War noch
+// jemand da, fragt fern() weiter nach und verriegelt, wenn der Letzte geht. Ist die Fritzbox von unterwegs nicht
+// erreichbar, bleibt offen, ob alle zusammen gegangen sind: Dann kommt eine Meldung mit Knopf.
+func (a *app) gegangen(h *heim, ip string) {
+	f := a.fritz
+	f.mu.Lock()
+	erreicht := f.erreicht
 	frisch := time.Since(f.runde) < standFrisch+gehWarte
 	ich := slices.ContainsFunc(f.geraete, func(g Geraet) bool { return g.IP == ip && g.Rolle == "person" })
 	andere := slices.ContainsFunc(f.geraete, func(g Geraet) bool { return g.IP != ip && g.Rolle == "person" && g.Online })
 	f.mu.Unlock()
 	e := loadSettings()
-	if (frisch && andere) || !(e.FritzGehen || e.FritzRiegel) {
+	if (andere && erreicht) || !(e.FritzGehen || e.FritzRiegel) {
 		return
 	}
 	if a.st.get().SBToken != "" {
@@ -121,18 +134,54 @@ func (a *app) gegangen(ip string) {
 				break
 			}
 			time.Sleep(netzWarte)
-			f.mu.Lock()
-			zurueck := f.erreicht
-			f.mu.Unlock()
-			if zurueck {
+			if a.daheim(h) {
 				return
 			}
 		}
 	}
-	if l := a.vergessenMit(frisch && ich && e.FritzRiegel); len(l) > 0 {
-		logf("Meldung beim Weggehen")
-		melde("gehen", "Du bist nicht mehr im WLAN. "+strings.Join(l, " "))
+	text := "Du bist nicht mehr im WLAN. "
+	if andere {
+		text += "Ob noch jemand zu Hause ist, lässt sich von unterwegs nicht feststellen. "
 	}
+	if l := a.vergessenMit(frisch && ich && !andere && e.FritzRiegel, !andere); len(l) > 0 {
+		logf("Meldung beim Weggehen")
+		melde("gehen", text+strings.Join(l, " "))
+	}
+}
+
+/* ---------- Adresse der Fritzbox ---------- */
+
+var adressen fritzAdressen
+
+type fritzAdressen struct {
+	mu            sync.Mutex
+	eigene, letzt string
+}
+
+func (x *fritzAdressen) setzeEigene(ip string) { x.mu.Lock(); x.eigene = ip; x.mu.Unlock() }
+func (x *fritzAdressen) gut(ip string)         { x.mu.Lock(); x.letzt = ip; x.mu.Unlock() }
+
+// ziele nennt die Adressen in der Reihenfolge, in der sie versucht werden. Mit privatem DNS oder über VPN führt
+// „fritz.box“ oft ins Internet; dann helfen die zuletzt gute Adresse und die übliche Adresse des Routers im eigenen Netz.
+func (x *fritzAdressen) ziele(host string, gefunden []string) (l []string) {
+	if net.ParseIP(host) != nil {
+		return []string{host}
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	dazu := func(s string) {
+		if ip := net.ParseIP(s); ip != nil && ip.To4() != nil && fritzErlaubt(ip) && !slices.Contains(l, s) {
+			l = append(l, s)
+		}
+	}
+	for _, s := range gefunden {
+		dazu(s)
+	}
+	dazu(x.letzt)
+	if ip := net.ParseIP(x.eigene).To4(); ip != nil && strings.EqualFold(host, "fritz.box") {
+		dazu(net.IPv4(ip[0], ip[1], ip[2], 1).String())
+	}
+	return
 }
 
 // riegelKnopf gehört zum Knopf in der Benachrichtigung.

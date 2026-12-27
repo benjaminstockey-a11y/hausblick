@@ -42,6 +42,7 @@ var (
 	rufNeu       = time.Minute
 	taktMesh     = 2 * time.Minute
 	riegelPruef  = 3 * time.Second
+	fernTakt     = 5 * time.Minute // von unterwegs selten fragen, das schont Akku und Datenvolumen
 	// „fritz.box“ gibt es auch im Internet. Verbunden wird deshalb nur mit Adressen im eigenen Netz.
 	fritzErlaubt = func(ip net.IP) bool { return ip.IsPrivate() }
 )
@@ -76,8 +77,26 @@ func fritzWaehle(ctx context.Context, _, adresse string) (net.Conn, error) {
 		}
 		return nil
 	}}
-	return d.DialContext(ctx, "tcp4", adresse)
+	host, port, err := net.SplitHostPort(adresse)
+	if err != nil {
+		return nil, err
+	}
+	err = errors.New("keine Adresse gefunden")
+	for _, z := range fritzZiele(ctx, host) {
+		var c net.Conn
+		if c, err = d.DialContext(ctx, "tcp4", net.JoinHostPort(z, port)); err == nil {
+			fritzGut(z)
+			return c, nil
+		}
+	}
+	return nil, err
 }
+
+// Auf dem Handy löst Android den Namen auf, und die letzte gute Adresse hilft unterwegs über VPN.
+var (
+	fritzZiele = func(_ context.Context, host string) []string { return []string{host} }
+	fritzGut   = func(string) {}
+)
 
 type fritzbox struct {
 	z  FritzZugang
@@ -488,9 +507,11 @@ type Meldung struct {
 
 type Fritz struct {
 	st        *Store
-	zeigen    func()                    // Fenster nach vorn holen oder öffnen
-	offenes   func() []string           // was beim Weggehen vergessen wurde
-	darf      func() bool               // auf dem Handy: im WLAN
+	zeigen    func()          // Fenster nach vorn holen oder öffnen
+	offenes   func() []string // was beim Weggehen vergessen wurde
+	unterwegs func() bool     // auf dem Handy: nicht im WLAN
+	luecken   bool            // auf dem Handy: Abfragen liegen auch mal weit auseinander
+	fernZeit  time.Time
 	nachricht func(m Meldung, weg bool) // auf dem Handy: Benachrichtigung zeigen oder entfernen
 	wg        sync.WaitGroup
 	mesh      map[string]string
@@ -515,7 +536,7 @@ type Fritz struct {
 }
 
 func newFritz(st *Store, zeigen func()) *Fritz {
-	f := &Fritz{st: st, zeigen: zeigen, offenes: func() []string { return nil }, darf: func() bool { return true }, nachricht: func(Meldung, bool) {}, offline: map[string]time.Time{}, hoerer: map[chan bool]bool{}, wecker: make(chan bool, 1)}
+	f := &Fritz{st: st, zeigen: zeigen, offenes: func() []string { return nil }, unterwegs: func() bool { return false }, nachricht: func(Meldung, bool) {}, offline: map[string]time.Time{}, hoerer: map[chan bool]bool{}, wecker: make(chan bool, 1)}
 	f.laden()
 	if z := st.get().Fritz; z != nil {
 		f.box = newFritzbox(*z)
@@ -620,8 +641,8 @@ func (f *Fritz) lauf(ctx context.Context) {
 		f.mu.Lock()
 		box, pause := f.box, f.pause
 		f.mu.Unlock()
-		if box != nil && !f.darf() {
-			f.getrennt()
+		if box != nil && f.unterwegs() {
+			f.fern(ctx, box)
 		} else if box != nil && time.Now().After(pause) {
 			f.abfrage(ctx, box)
 		}
@@ -642,6 +663,37 @@ func (f *Fritz) getrennt() {
 		f.fehler, f.erreicht = errFritzWeg.Error(), false
 		f.geaendert()
 	}
+}
+
+// fern fragt von unterwegs nach, solange noch ein ausgewähltes Handy zu Hause ist. Das klappt nur über ein VPN nach Hause.
+// So merkt dieses Handy auch dann, dass das letzte gegangen ist, wenn es selbst schon weg ist.
+func (f *Fritz) fern(ctx context.Context, box *fritzbox) {
+	f.mu.Lock()
+	noetig := slices.ContainsFunc(f.geraete, func(g Geraet) bool { return g.Rolle == "person" && g.Online })
+	faellig := time.Since(f.fernZeit) >= fernTakt && time.Now().After(f.pause)
+	if noetig && faellig {
+		f.fernZeit = time.Now()
+	}
+	f.mu.Unlock()
+	if !noetig {
+		f.getrennt()
+		return
+	}
+	if !faellig {
+		return
+	}
+	l, err := box.geraete(ctx)
+	f.mu.Lock()
+	passt := f.box == box
+	if err != nil && !errors.Is(err, errFritzFern) {
+		f.pause = time.Now().Add(fritzPause)
+	}
+	f.mu.Unlock()
+	if err != nil || !passt {
+		f.getrennt()
+		return
+	}
+	f.uebernehme(l)
 }
 
 func (f *Fritz) wecke() {
@@ -740,7 +792,7 @@ func (f *Fritz) uebernehme(l []fritzHost) {
 	f.mu.Lock()
 	jetzt := time.Now()
 	erste := len(f.bekannt) == 0 // Ausgangsstand: Was jetzt da ist, gilt als bekannt.
-	if jetzt.Sub(f.runde) > max(4*taktFritz, time.Second) {
+	if !f.luecken && jetzt.Sub(f.runde) > max(4*taktFritz, time.Second) {
 		f.offline = map[string]time.Time{} // Laptop schlief oder war unterwegs: Zeiten neu zählen
 	}
 	f.runde, f.fehler, f.misses, f.erreicht = jetzt, "", 0, true
@@ -1016,7 +1068,7 @@ func (f *Fritz) stand() map[string]any {
 func (f *Fritz) rufLauf(ctx context.Context) {
 	for {
 		f.mu.Lock()
-		box, da := f.box, f.erreicht // erst wenn feststeht, dass es die eigene Fritzbox ist
+		box, da := f.box, f.erreicht && !f.unterwegs() // erst wenn feststeht, dass es die eigene Fritzbox ist
 		f.mu.Unlock()
 		pause := min(rufNeu, 5*time.Second)
 		if box != nil && da && loadSettings().FritzAnruf {
@@ -1170,11 +1222,11 @@ func (a *app) fritzWege(mux *http.ServeMux) {
 }
 
 // vergessen sieht nach, ob beim Weggehen etwas offen geblieben ist, und verriegelt auf Wunsch die Haustür.
-func (a *app) vergessen() []string { return a.vergessenMit(loadSettings().FritzRiegel) }
+func (a *app) vergessen() []string { return a.vergessenMit(loadSettings().FritzRiegel, true) }
 
-func (a *app) vergessenMit(riegeln bool) (l []string) {
+func (a *app) vergessenMit(riegeln, blink bool) (l []string) {
 	g, e := a.st.get(), loadSettings()
-	if g.Blink != nil && e.FritzGehen {
+	if blink && g.Blink != nil && e.FritzGehen {
 		if _, err := a.blink.kameras(true); err == nil {
 			n, _ := a.blink.systeme()
 			if slices.ContainsFunc(n, func(n Netz) bool { return !n.Scharf }) {

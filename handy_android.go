@@ -134,6 +134,18 @@ func handyStart() (string, error) {
 		}
 	}()
 	waehle = handyWaehle
+	fritzGut = adressen.gut
+	fritzZiele = func(ctx context.Context, host string) []string {
+		var l []string
+		if net.ParseIP(host) == nil {
+			c, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			if a, err := frage(c, botschaft{Art: "name", Text: host}); err == nil {
+				l = a.Liste
+			}
+		}
+		return adressen.ziele(host, l)
+	}
 	t := http.DefaultTransport.(*http.Transport)
 	t.DialContext = handyWaehle
 	return s.Geheimnis, nil

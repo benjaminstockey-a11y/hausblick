@@ -89,7 +89,7 @@ assert g.js("document.querySelector('video').currentTime") > 0.5
 bild("schnellzugriff")
 post("/test/finger?ok=1"); g.da(".offen .zustand"); print("entriegelt")
 # Fritzbox und Gesichter auf dem Handy
-g.js("ruf('fritz/verbinden', {adresse: '127.0.0.1', benutzer: 'hausblick', passwort: 'richtig'}).then(() => ladeStand()).then(() => ladeNetz())")
+g.js("ruf('fritz/verbinden', {adresse: 'localhost', benutzer: 'hausblick', passwort: 'richtig'}).then(() => ladeStand()).then(() => ladeNetz())")
 warte("Fritzbox", lambda: g.js("ladeNetz().then(() => netz.erreicht && netz.geraete.length > 3)")); print("Fritzbox:", g.js("document.querySelector('#netz').innerText")); bild("fritzbox")
 print("Gesichtsmodelle:", g.js("ladeGesicht().then(f => f.tf.getBackend())"))
 print("Leeres Bild:", g.js("(async()=>{const c=document.createElement('canvas');c.width=640;c.height=480;return (await findeGesichter(c,640,480)).length})()"))

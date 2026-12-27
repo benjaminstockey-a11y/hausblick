@@ -33,10 +33,9 @@ final class Heimnetz extends ConnectivityManager.NetworkCallback {
         c.registerReceiver(schirm, new IntentFilter(Intent.ACTION_SCREEN_ON));
     }
 
-    /** Nur im WLAN nötig; unterwegs ist die Fritzbox ohnehin nicht erreichbar. */
+    /** Zu Hause für einen frischen Stand, unterwegs für die Frage über VPN, ob noch jemand da ist. */
     synchronized void auffrischen() {
-        if (netz == null) return;
-        if (!wach.isHeld()) wach.acquire(20000);
+        if (!wach.isHeld()) wach.acquire(60000);
         kern.ereignis("wach", "", true);
     }
 
