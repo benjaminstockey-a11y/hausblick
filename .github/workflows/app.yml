@@ -3,7 +3,7 @@
 name: Handy-App
 on:
   push:
-    branches: [main, handy2]
+    branches: [main]
     paths: ["handy/**", ".github/workflows/app.yml"]
 permissions:
   contents: write
