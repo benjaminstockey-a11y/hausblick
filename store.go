@@ -144,6 +144,7 @@ type Einstellungen struct {
 	Stumm        []string `json:"stumm"`        // Kameras, die keinen Bewegungsalarm auslösen
 	Tuersensor   bool     `json:"tuersensor"`   // Offen/Geschlossen des Schlosses auswerten
 	TuerLive     bool     `json:"tuerLive"`     // Livebild der Türklingel, wenn die Tür aufgeht
+	Haustuer     string   `json:"haustuer"`     // Türklingel an der Haustür, falls mehrere im Konto sind; leer = automatisch
 	FingerSofort bool     `json:"fingerSofort"` // beim Klingeln ohne Klick nach dem Finger fragen
 	Hintergrund  bool     `json:"hintergrund"`  // ohne Fenster weiterlaufen und mit Windows starten
 	FritzNeu     bool     `json:"fritzNeu"`     // neue Geräte im Heimnetz melden

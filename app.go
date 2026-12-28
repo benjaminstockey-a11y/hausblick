@@ -227,7 +227,17 @@ func (a *app) routes() http.Handler {
 		return nil, a.blink.logout()
 	}))
 	mux.HandleFunc("GET /api/kameras", a.json(func(r *http.Request) (any, error) {
-		return a.blink.kameras(r.URL.Query().Get("frisch") == "1")
+		cams, err := a.blink.kameras(r.URL.Query().Get("frisch") == "1")
+		if err != nil {
+			return nil, err
+		}
+		cams = slices.Clone(cams)
+		if t := a.klingelKamera(); t != nil {
+			for i := range cams {
+				cams[i].Haustuer = cams[i].ID == t.ID
+			}
+		}
+		return cams, nil
 	}))
 	mux.HandleFunc("GET /api/systeme", a.json(func(r *http.Request) (any, error) { return a.blink.systeme() }))
 	mux.HandleFunc("POST /api/systeme/scharf", a.json(func(r *http.Request) (any, error) { return nil, a.blink.schaerfe(r.Context(), true) }))

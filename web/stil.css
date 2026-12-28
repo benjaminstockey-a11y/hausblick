@@ -152,7 +152,9 @@ input.pin{font-size:22px;letter-spacing:.35em;text-align:center;height:54px}
 .geraet>.punkt{flex:1 1 220px}
 .geraet .titel h4{margin:0;font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .geraet .titel small{white-space:normal;overflow:visible;overflow-wrap:anywhere}
-.geraet select{background:var(--hoch);border:0;border-radius:10px;height:36px;padding:0 10px;max-width:100%}
+label.klingelwahl{display:flex;flex-flow:row wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.klingelwahl .fehler:empty{display:none}
+.geraet select,.klingelwahl select{background:var(--hoch);border:0;border-radius:10px;height:36px;padding:0 10px;max-width:100%}
 .geraet input:not([type=checkbox]){flex:1 0 100%;height:40px}
 
 /* Einstellungen */

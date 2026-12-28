@@ -46,17 +46,18 @@ type BlinkTokens struct {
 }
 
 type Kamera struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Art    string `json:"art"` // default, mini, doorbell
-	Typ    string `json:"typ"`
-	Netz   int64  `json:"-"`
-	Serial string `json:"-"`
-	Thumb  string `json:"thumb"`
-	Online bool   `json:"online"`
-	Wacht  bool   `json:"wacht"` // Bewegungserkennung an und System scharf
-	Akku   string `json:"akku"`  // ok, low oder leer (Netzbetrieb)
-	rawID  int64
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Art      string `json:"art"` // default, mini, doorbell
+	Typ      string `json:"typ"`
+	Netz     int64  `json:"-"`
+	Serial   string `json:"-"`
+	Thumb    string `json:"thumb"`
+	Online   bool   `json:"online"`
+	Wacht    bool   `json:"wacht"`    // Bewegungserkennung an und System scharf
+	Akku     string `json:"akku"`     // ok, low oder leer (Netzbetrieb)
+	Haustuer bool   `json:"haustuer"` // Türklingel an der Haustür
+	rawID    int64
 }
 
 type Blink struct {

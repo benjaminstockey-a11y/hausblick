@@ -273,7 +273,7 @@ async function bewegung(id, zeit, klingel, tuer) {
   k.bewegung(zeit, klingel, tuer);
   kBereich.scrollTo({top: 0});
   if (tuer) { ladeTuer(true); return; }
-  if (k.k.art === 'doorbell') tuerBereit(klingel ? 'Es klingelt. Sieh erst nach, wer da ist.' : 'Bewegung vor der Tür.');
+  if (k.k.haustuer) tuerBereit(klingel ? 'Es klingelt. Sieh erst nach, wer da ist.' : 'Bewegung vor der Tür.');
 }
 
 function blinkAbgemeldet(text) {
@@ -383,12 +383,23 @@ async function fingerBeimKlingeln(kachel) {
   mitFinger(kachel);
 }
 // Wird von der Kachel und der Startbildschirm-Verknüpfung des Handys ausgelöst.
+// Mehrere Türklingeln im Konto, etwa eine im Keller: Welche gehört zur Haustür?
+function haustuerWahl() {
+  const jetzt = stand.einstellungen.haustuer, fehler = el('p.fehler', {role: 'alert'});
+  const wahl = el('select', {id: 'haustuerwahl', onchange: async () => {
+    try { await setzeEinstellung('haustuer', wahl.value); await ladeKameras(true); fehler.textContent = ''; }
+    catch (f) { wahl.value = stand.einstellungen.haustuer; fehler.textContent = f.message; } }},
+    klingeln().some(k => k.k.haustuer) ? '' : el('option', {value: ''}, 'Bitte wählen'),
+    klingeln().map(k => el('option', {value: k.k.id, selected: jetzt ? k.k.id === jetzt : k.k.haustuer}, k.k.name)));
+  return el('label.klingelwahl', null, 'Türklingel an der Haustür', wahl, fehler);
+}
+const klingeln = () => [...kacheln.values()].filter(k => k.k.art === 'doorbell');
 async function tuerBlick() {
   if (dialog.open) dialog.close();
   if (!stand.blink) return;
   if (!kacheln.size) await ladeKameras(true);
-  const klingeln = [...kacheln.values()].filter(k => k.k.art === 'doorbell'), k = klingeln.find(x => x.k.online) || klingeln[0];
-  if (!k) { leiste('In deinem Blink-Konto ist keine Türklingel eingerichtet.'); return; }
+  const k = [...kacheln.values()].find(k => k.k.haustuer);
+  if (!k) { leiste(klingeln().length ? 'Wähle in den Einstellungen, welche Türklingel an der Haustür hängt.' : 'In deinem Blink-Konto ist keine Türklingel eingerichtet.'); return; }
   kacheln.forEach(x => { if (x !== k && x.e.classList.contains('live')) x.stopp(); });
   k.blick();
   scrollTo(0, 0); $('main').scrollTo(0, 0);
@@ -568,7 +579,8 @@ function einstellungen() {
         ? el('p.hinweis', null, 'Dieser Laptop kann dich auch am Gesicht erkennen. Deshalb fragt HausBlick beim Klingeln erst nach einem Klick auf „Entriegeln“. Sonst könnte die Tür aufgehen, nur weil du davorsitzt.')
         : el('label.haken', null, haken('fingerSofort'), stand.handy ? 'Beim Schnellzugriff sofort nach dem Finger fragen' : 'Beim Klingeln sofort nach dem Finger fragen')),
       stand.switchbot && el('label.haken', null, haken('tuersensor', ladeTuer), 'Türsensor auswerten (braucht den Magneten am Rahmen)'),
-      stand.switchbot && stand.blink && !stand.handy && el('label.haken', null, haken('tuerLive'), 'Wenn die Tür aufgeht, 20 Sekunden das Livebild der Klingel zeigen')),
+      stand.switchbot && stand.blink && !stand.handy && el('label.haken', null, haken('tuerLive'), 'Wenn die Tür aufgeht, 20 Sekunden das Livebild der Klingel zeigen'),
+      klingeln().length > 1 && haustuerWahl()),
     stand.handy && el('section', null, el('h3', null, 'Wache ohne Laptop'),
       el('label.haken', null, (() => { const h = el('input', {type: 'checkbox'}); h.checked = stand.einstellungen.hintergrund; h.onchange = async () => { try { await ruf('handy/wache', {an: h.checked}); stand.einstellungen.hintergrund = h.checked; } catch (f) { h.checked = !h.checked; meld.textContent = f.message; } }; return h; })(), 'Auch bei geschlossener App wachen'),
       el('p.hinweis', null, 'HausBlick verriegelt dann die Haustür, wenn das letzte ausgewählte Handy gegangen ist, und meldet zu Hause Neues im Heimnetz. Sind andere noch da, wenn du gehst, fragt es unterwegs weiter nach. Das geht nur mit einem VPN zu deiner Fritzbox. Dafür muss die Fritzbox verbunden und dieses Handy dort als „Zeigt, wer da ist“ ausgewählt sein. Erlaube Benachrichtigungen und nimm HausBlick vom Akkusparen aus.')),

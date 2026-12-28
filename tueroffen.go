@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"time"
 )
@@ -95,22 +96,63 @@ func (a *app) tuerStand() (Status, error) {
 func (a *app) tuerGeoeffnet() {
 	k := a.klingelKamera()
 	if k == nil {
-		logf("Tür geöffnet, aber keine Türklingel im Blink-Konto")
+		logf("Tür geöffnet, aber die Türklingel an der Haustür ist nicht bekannt (Einstellungen)")
 		return
 	}
 	logf("Tür geöffnet: Livebild der Türklingel")
 	a.bewegung(Bewegung{ID: k.ID, Name: k.Name, Zeit: time.Now(), Tuer: true})
 }
 
-func (a *app) klingelKamera() (treffer *Kamera) {
+// klingelKamera ist die Türklingel an der Haustür. Hängen mehrere im Konto (etwa eine alte im Keller), zählt die
+// Auswahl in den Einstellungen, dann der Name, dann die, bei der zuletzt etwas los war. Geraten wird nicht.
+func (a *app) klingelKamera() *Kamera {
 	cams, err := a.blink.kameras(false)
 	if err != nil {
 		return nil
 	}
-	for i, k := range cams {
-		if k.Art == "doorbell" && (treffer == nil || k.Online && !treffer.Online) {
-			treffer = &cams[i]
+	a.waechter.mu.Lock()
+	ereignis := maps.Clone(a.waechter.ereignis)
+	a.waechter.mu.Unlock()
+	return haustuerKlingel(cams, loadSettings().Haustuer, ereignis)
+}
+
+func haustuerKlingel(cams []Kamera, wahl string, ereignis map[string]time.Time) *Kamera {
+	var l []*Kamera
+	for i := range cams {
+		if cams[i].Art == "doorbell" {
+			l = append(l, &cams[i])
 		}
 	}
-	return
+	if len(l) == 1 {
+		return l[0]
+	}
+	for _, k := range l {
+		if k.ID == wahl {
+			return k
+		}
+	}
+	for _, wort := range []string{"haust", "eingang", "klingel", "tür", "tuer", "door"} {
+		var t *Kamera
+		for _, k := range l {
+			if strings.Contains(strings.ToLower(k.Name), wort) && (t == nil || k.Online && !t.Online) {
+				t = k
+			}
+		}
+		if t != nil {
+			return t
+		}
+	}
+	for _, art := range []string{"k", ""} { // erst Klingeln, dann Bewegung
+		var t *Kamera
+		var z time.Time
+		for _, k := range l {
+			if e := ereignis[art+k.ID]; e.After(z) {
+				t, z = k, e
+			}
+		}
+		if t != nil {
+			return t
+		}
+	}
+	return nil
 }

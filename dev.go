@@ -30,41 +30,42 @@ import (
 )
 
 type Fake struct {
-	mu         sync.Mutex
-	access     string
-	refresh    string
-	n          int
-	Lock       string
-	Done       int
-	Header     []byte
-	Challenge  string
-	Beats      int
-	ExeInhalt  []byte
-	ExeVersion string
-	ExeSumme   string
-	immi       string
-	RefreshTot bool
-	Media      []any
-	Clips      []any
-	Lokal      bool
-	Unscharf   bool
-	mcsC       net.Conn
-	empf       []byte
-	auth       []byte
-	Notify     string
-	RegN       int
-	PushAb     int
-	Logins     [][]byte
-	Tuer       string
-	FHosts     []*fritzHost // nachgestellte Fritzbox
-	FRecht     bool
-	FSHA       bool
-	FFehl      int // abgelehnte Anmeldungen
-	FAn        int // Anfragen mit Anmeldung
-	rufC       []net.Conn
-	FMesh      map[string]string // Geräteadresse → Knoten n-1 (Hauptbox), n-2, n-3
-	FSperrN    int
-	FTaub      bool
+	mu           sync.Mutex
+	access       string
+	refresh      string
+	n            int
+	Lock         string
+	Done         int
+	Header       []byte
+	Challenge    string
+	Beats        int
+	ExeInhalt    []byte
+	ExeVersion   string
+	ExeSumme     string
+	immi         string
+	RefreshTot   bool
+	Media        []any
+	Clips        []any
+	Lokal        bool
+	Unscharf     bool
+	ZweiKlingeln bool
+	mcsC         net.Conn
+	empf         []byte
+	auth         []byte
+	Notify       string
+	RegN         int
+	PushAb       int
+	Logins       [][]byte
+	Tuer         string
+	FHosts       []*fritzHost // nachgestellte Fritzbox
+	FRecht       bool
+	FSHA         bool
+	FFehl        int // abgelehnte Anmeldungen
+	FAn          int // Anfragen mit Anmeldung
+	rufC         []net.Conn
+	FMesh        map[string]string // Geräteadresse → Knoten n-1 (Hauptbox), n-2, n-3
+	FSperrN      int
+	FTaub        bool
 }
 
 var fingerTest = make(chan bool)
@@ -171,6 +172,10 @@ func startFake() *Fake {
 	mux.HandleFunc("GET /api/v3/accounts/77/homescreen", auth(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		lokal, scharf := "", !f.Unscharf
+		klingeln := []any{map[string]any{"id": 4, "name": "Haustür", "network_id": 5, "type": "lotus", "status": "offline", "battery": "ok", "thumbnail": nil, "serial": "G8T1000000000004"}}
+		if f.ZweiKlingeln { // eine zweite steht in der Liste davor und ist erreichbar
+			klingeln = append([]any{map[string]any{"id": 9, "name": "Heizungsraum", "network_id": 5, "type": "lotus", "status": "online", "battery": "ok", "thumbnail": nil, "serial": "G8T1000000000009"}}, klingeln...)
+		}
 		if f.Lokal {
 			lokal = "active"
 		}
@@ -182,7 +187,7 @@ func startFake() *Fake {
 				map[string]any{"id": 1, "name": "Einfahrt", "network_id": 5, "type": "catalina", "status": "done", "battery": "ok", "enabled": true, "thumbnail": "/media/t1", "serial": "G8T1000000000001"},
 				map[string]any{"id": 2, "name": "Garten", "network_id": 5, "type": "sedona", "status": "done", "battery": "low", "thumbnail": 1766570000, "serial": "G8T1000000000002"}},
 			"owls":      []any{map[string]any{"id": 3, "name": "Flur", "network_id": 5, "type": "owl", "status": "online", "thumbnail": "/media/t3?ts=1&ext=", "serial": "G8T1000000000003"}},
-			"doorbells": []any{map[string]any{"id": 4, "name": "Haustür", "network_id": 5, "type": "lotus", "status": "offline", "battery": "ok", "thumbnail": nil, "serial": "G8T1000000000004"}}})
+			"doorbells": klingeln})
 	}))
 	pa := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -254,6 +259,7 @@ func startFake() *Fake {
 	}
 	mux.HandleFunc("POST /api/v1/accounts/77/networks/5/state/arm", umschalten(false))
 	mux.HandleFunc("POST /api/v1/accounts/77/networks/5/state/disarm", umschalten(true))
+	mux.HandleFunc("POST /test/zweiklingeln", func(w http.ResponseWriter, r *http.Request) { f.mu.Lock(); f.ZweiKlingeln = true; f.mu.Unlock() })
 	mux.HandleFunc("POST /test/tueroffen", func(w http.ResponseWriter, r *http.Request) { f.mu.Lock(); f.Tuer = "open"; f.mu.Unlock() })
 	mux.HandleFunc("POST /test/finger", func(w http.ResponseWriter, r *http.Request) { fingerTest <- r.URL.Query().Get("ok") == "1" })
 	mux.HandleFunc("POST /test/push", func(w http.ResponseWriter, r *http.Request) {

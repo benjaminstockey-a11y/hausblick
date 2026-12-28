@@ -23,7 +23,7 @@ function wer(merkmal, personen) {
 }
 // Sieht im laufenden Livebild der Türklingel nach, bis es endet. Ein Name gilt erst nach zwei passenden Bildern.
 async function erkenneAnTuer(kachel) {
-  if (!stand.einstellungen.gesicht || kachel.k.art !== 'doorbell') return;
+  if (!stand.einstellungen.gesicht || !kachel.k.haustuer) return;
   const video = kachel.video, zahl = {}, fertig = new Set();
   try {
     const {personen} = await ruf('gesichter');

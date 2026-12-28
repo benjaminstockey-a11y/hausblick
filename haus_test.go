@@ -514,11 +514,41 @@ func TestHandyZugang(t *testing.T) {
 	}
 }
 
+func TestRichtigeKlingel(t *testing.T) {
+	heiz := Kamera{ID: "doorbell-9", Name: "Heizungsraum", Art: "doorbell", Online: true}
+	haus := Kamera{ID: "doorbell-4", Name: "Haustür", Art: "doorbell"}
+	x := Kamera{ID: "doorbell-5", Name: "Vorne", Art: "doorbell", Online: true}
+	jetzt := time.Now()
+	for _, p := range []struct {
+		was, wahl, soll string
+		cams            []Kamera
+		ereignis        map[string]time.Time
+	}{
+		{"einzige", "", "doorbell-9", []Kamera{heiz}, nil},
+		{"Name", "", "doorbell-4", []Kamera{heiz, haus}, nil},
+		{"Auswahl geht vor", "doorbell-9", "doorbell-9", []Kamera{heiz, haus}, nil},
+		{"Auswahl gibt es nicht mehr", "doorbell-1", "doorbell-4", []Kamera{heiz, haus}, nil},
+		{"zuletzt Bewegung", "", "doorbell-5", []Kamera{heiz, x}, map[string]time.Time{"doorbell-5": jetzt}},
+		{"Klingeln vor Bewegung", "", "doorbell-5", []Kamera{heiz, x}, map[string]time.Time{"kdoorbell-5": jetzt.Add(-time.Hour), "doorbell-9": jetzt}},
+		{"nicht raten", "", "", []Kamera{heiz, x}, nil},
+		{"keine", "", "", []Kamera{{ID: "mini-3", Art: "mini"}}, nil},
+	} {
+		ist := ""
+		if k := haustuerKlingel(p.cams, p.wahl, p.ereignis); k != nil {
+			ist = k.ID
+		}
+		if ist != p.soll {
+			t.Errorf("%s: %q statt %q", p.was, ist, p.soll)
+		}
+	}
+}
+
 func TestTuerGeoeffnet(t *testing.T) {
 	alt, altF := taktTuer, taktTuerFlink
 	taktTuer, taktTuerFlink = 30*time.Millisecond, 30*time.Millisecond
 	t.Cleanup(func() { taktTuer, taktTuerFlink = alt, altF })
 	f, p := start(t)
+	f.ZweiKlingeln = true
 	p.anmelden()
 	tuer := func(s string) { f.mu.Lock(); f.Tuer = s; f.mu.Unlock() }
 	tuer("open")

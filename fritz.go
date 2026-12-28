@@ -611,7 +611,7 @@ func (f *Fritz) verbinden(ctx context.Context, z FritzZugang) error {
 	f.mu.Lock()
 	f.box, f.pause, f.buch, f.buchZeit, f.mesh, f.meshZeit = box, time.Time{}, nil, time.Time{}, nil, time.Time{}
 	f.mu.Unlock()
-	f.uebernehme(l)
+	f.uebernehme(box, l)
 	logf("Fritzbox verbunden, %d Geräte", len(l))
 	select {
 	case f.wecker <- true:
@@ -693,7 +693,7 @@ func (f *Fritz) fern(ctx context.Context, box *fritzbox) {
 		f.getrennt()
 		return
 	}
-	f.uebernehme(l)
+	f.uebernehme(box, l)
 }
 
 func (f *Fritz) wecke() {
@@ -726,7 +726,7 @@ func (f *Fritz) abfrage(ctx context.Context, box *fritzbox) {
 	}
 	f.mu.Unlock()
 	f.meshLaden(ctx, box)
-	f.uebernehme(l)
+	f.uebernehme(box, l)
 	f.buchLaden(ctx, box)
 }
 
@@ -787,9 +787,13 @@ func zufallsadresse(mac string) bool {
 }
 
 // uebernehme vergleicht die Liste der Fritzbox mit dem, was bekannt ist, und meldet Unterschiede.
-func (f *Fritz) uebernehme(l []fritzHost) {
+func (f *Fritz) uebernehme(box *fritzbox, l []fritzHost) {
 	e := loadSettings()
 	f.mu.Lock()
+	if f.box != box { // während der Abfrage getrennt: nichts mehr eintragen
+		f.mu.Unlock()
+		return
+	}
 	jetzt := time.Now()
 	erste := len(f.bekannt) == 0 // Ausgangsstand: Was jetzt da ist, gilt als bekannt.
 	if !f.luecken && jetzt.Sub(f.runde) > max(4*taktFritz, time.Second) {
@@ -1047,7 +1051,7 @@ func (f *Fritz) sperre(ctx context.Context, mac string, an bool) error {
 	if err != nil {
 		return err
 	}
-	f.uebernehme(l)
+	f.uebernehme(box, l)
 	if (h.Gesperrt == "1") != an {
 		return errors.New("Die Fritzbox hat den Befehl angenommen, zeigt die Änderung aber noch nicht. Sieh in der Fritzbox nach.")
 	}
