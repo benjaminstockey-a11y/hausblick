@@ -54,7 +54,8 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 372px;
 /* Kamera: Bild ohne Überdeckung, Beschriftung und Bedienung darunter */
 .kamera{min-width:0;display:flex;flex-direction:column}
 .kamera.live{grid-column:1/-1}
-.kamera.vorn{order:-1}
+.kamera.haustuer{order:-1}
+.kamera.vorn{order:-2}
 .sicht{position:relative;aspect-ratio:16/9;background:var(--flaeche);border-radius:18px;overflow:hidden}
 .live .sicht{background:#060c0f;max-height:calc(100vh - 160px);width:100%}
 .kamera:fullscreen{background:var(--grund)}
@@ -193,6 +194,8 @@ dialog>.hinweis,dialog>ol,dialog>.reihe{margin-top:18px}
 .handy main.mitLive .kamera:not(.live){display:none}
 .handy main.mitLive .sicht{border-radius:0}
 .handy main.mitLive .fuss{padding:0 12px}
+.handy #netz{flex:none;max-height:none;margin:0 12px 24px}
+.handy .leute{flex-direction:column;gap:10px}
 .handy .riegel{max-height:96px}
 .handy main.mitLive .riegel,.handy main.mitLive #angaben,.handy main.mitLive #tuer>h2{display:none}
 .handy .live .sicht{max-height:60vh}

@@ -208,9 +208,11 @@ async function ladeKameras(frisch) {
   if (!l.length) { kBereich.replaceChildren(el('p.leer', null, 'In diesem Blink-Konto ist keine Kamera eingerichtet.')); return; }
   kBereich.querySelectorAll(':scope > :not(.kamera)').forEach(e => e.remove());
   for (const [id, k] of kacheln) if (!l.some(x => x.id === id)) { k.stopp(); k.e.remove(); kacheln.delete(id); }
+  l.sort((a, b) => !!b.haustuer - !!a.haustuer);
   for (const k of l) {
     if (kacheln.has(k.id)) kacheln.get(k.id).setze(k);
     else { const n = new Kachel(k); kacheln.set(k.id, n); kBereich.append(n.e); }
+    kacheln.get(k.id).e.classList.toggle('haustuer', !!k.haustuer);
   }
   wachend = l.filter(k => k.wacht).length;
   const weg = l.filter(k => !k.online).length;
